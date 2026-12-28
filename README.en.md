@@ -20,32 +20,73 @@ If the project helps you, a **Star** is welcome; found a problem or have an idea
 - Current version **2.2.5 (Build 25)**, distributed as an unsigned IPA in GitHub Releases and installed by self-signing with SideStore; or add the [source](#5-add-the-spektra-cam-source) and update from inside SideStore.
 - What changed in each version: see the [changelog](CHANGELOG.md).
 - The film engine is upstream SpektraLab **2.5.0** (commit `364c505`, a few days before the release; the film computation is the release's). On 2.4.3 the same RAW developed to the same colour in the Mac app and in Spektra Cam (compared photo by photo); 2.5.0 has not been compared photo by photo again.
-- Done: camera (ProRAW / single-frame RAW / HEIF, the iPhone 17 square front camera), a darkroom editor in the order light travels, 29 films and 7 papers, film edges and cine gauges, HDR, light table, recipe library, batch export, Chinese and English.
+- Done: camera, a darkroom editor in the order light travels, 29 films and 7 papers, film edge and date, local adjustments, repair, HDR, a library with stars, light table, recipe library, batch export, Chinese and English. Each is described under [Features](#features).
 - Tested on iPhone 17 Pro Max (iOS 27) and iPhone 14 Pro (iOS 26.5); other models install fine, but focal lengths, capture sizes, export sizes and HDR brightness are unverified there.
-- What changed in each version: see [Releases](../../releases).
 
 ## Screenshots
 
-| Negatives | Editor | Camera |
+| Negatives | Viewer and stars | Camera |
 |:---:|:---:|:---:|
-| <img src="docs/screenshots/library.png" width="240"> | <img src="docs/screenshots/editor.png" width="240"> | <img src="docs/screenshots/camera.png" width="240"> |
-| **Light Table** | **Settings** | **Recipes and Films** |
-| <img src="docs/screenshots/lighttable.png" width="240"> | <img src="docs/screenshots/settings.png" width="240"> | <img src="docs/screenshots/recipes.png" width="240"> |
+| <img src="docs/screenshots/library.png" width="240"> | <img src="docs/screenshots/viewer.png" width="240"> | <img src="docs/screenshots/camera.png" width="240"> |
+| **Editor** | **Film comparison** | **Film edge and date** |
+| <img src="docs/screenshots/editor.png" width="240"> | <img src="docs/screenshots/films.png" width="240"> | <img src="docs/screenshots/edge.png" width="240"> |
+| **Finish** | **Light Table** | **Export** |
+| <img src="docs/screenshots/finish.png" width="240"> | <img src="docs/screenshots/lighttable.png" width="240"> | <img src="docs/screenshots/export.png" width="240"> |
 
-Screenshots of 2.1.7 on an iPhone 17 Pro Max (taken 2026-11-27, Chinese interface; the app also runs in English). The library and the camera have been redone since and look somewhat different.
+Screenshots of 2.2.5 on an iPhone 17 Pro Max (2026-12-28, Chinese interface; the app also runs in English). The camera page was taken on the phone, the rest in the simulator; the scene in its viewfinder is a photo standing in for the live view, and the shutter and ISO readings are for illustration.
 
 ## Features
 
-- **Camera**: ProRAW, single-frame RAW (no multi-frame merging or noise reduction), HEIF; focal lengths per lens (13 / 24 / 48 / 100 / 200 mm on an iPhone 17 Pro Max); the film's colour live in the viewfinder; manual shutter, ISO, exposure compensation and colour temperature; tap to focus, drag for exposure, long-press to lock; level, grid, histogram; the Camera Control and volume buttons as shutter.
-- **Front camera**: the iPhone 17's square front sensor — portrait or landscape without turning the phone, 0.6× and 1×, ProRAW.
+### Camera
+
+- **Formats**: ProRAW, single-frame RAW (no multi-frame merging or noise reduction), HEIF.
+- **Viewfinder**: the roll's colour and exposure live, or the plain view.
+- **Focal lengths**: listed for the lenses your phone has — 0.5× / 1× / 2× / 4× / 8× (13–200 mm) on an iPhone 17 Pro Max; drag or pinch to zoom each one up to 5× itself.
+- **Manual control**: shutter, ISO, exposure compensation, colour temperature; tap to focus, drag for exposure, long-press to lock; level, grid, histogram; the volume buttons and Camera Control as shutter.
 - **Rolls**: load a film, a recipe or “No film” (the original straight to Photos); the paper follows the roll and the recommended paper you pick is remembered; shots develop in the background without blocking you.
-- **Editor**: tools in the order light travels — Frame · Lens · Exposure · Film · Paper · Finish; crop, straighten, rotate, flip; **perspective correction** (vertical, horizontal) and **Auto**, which squares the picture to its own straight lines; white-balance eyedropper; **repair** (tap away dust and specks, find dust and scratches automatically, clone); zoomed in, the part on screen developed at full detail; decode curve; global undo / redo; hold to see the original; with No Film only the tools that apply remain.
-- **Films and papers**: 29 films (colour negative, slide, cine negative, B&W negative) and 7 papers, by type or by brand; B&W films on Multigrade paper grades 00–5; slides scanned directly; a film comparison grid shows every film at once.
-- **Effects**: film edge (with each film's real edge print), sprockets and date back (the day the photo was taken; order, size and brightness adjustable), cine gauges (Super 8 / 16, 35 mm, 65 mm, IMAX); light leaks and edge burn, diffusion filters, lens character (swirl, Petzval, vintage, toy), anti-halation removal.
-- **Finish**: light, colour, HSL, curves, colour balance with four wheels, channel mixer, watermarks (dragged, pinched and turned right on the photo); **local adjustments** (linear, radial, automatic subject, people and sky masks, a brush and a luminance range, with selections combined by add, subtract and intersect; they can also act on the negative, before the exposure); **LUTs** (.cube import) and **finish presets**; **HDR**: brighter than white on HDR screens, exports carry a gain map.
-- **Negatives (library)**: develop straight from the system library (no copy) or import into the app; RAW from every maker (LibRaw fallback), a card's whole DCIM folder, sharing from Photos; pinch to zoom as in Photos (1 / 3 / 5 / 15 a row), stars, filters and sorting; slide-to-select, copy and paste recipes, side-by-side compare; **half-frame pairs** (editable again, with a “Half-frame Pair” film edge printing both on one 135 strip); **double exposure** (two photos added as light, the top one moved, zoomed, turned or flipped); a photo info page; **auto backup** to a folder you pick (iCloud Drive, say); a default film for new photos; cull and batch export.
-- **Light Table**: photos laid on a light box at their negative's real size in millimetres; EDR backlight, lamp, loupe (hold to lean in to 8×), full-screen slideshow; the whole table **exports as one picture** to share, or as a sheet with a ruler or a poster.
-- **Export**: JPEG / 10-bit HEIF / 16-bit TIFF / PNG in sRGB / Display P3 / Adobe RGB / ProPhoto, three presets; choose the export size (megapixels, long or short edge), a print resolution and name files your way; a size estimate before you export; size capped by memory — 48 MP exports at full size, with the film edge too.
+- **Front camera**: the iPhone 17's square front sensor — portrait or landscape without turning the phone, 0.6× and 1×, ProRAW.
+
+### Films and papers
+
+- **29 films, 7 papers and 2 cine print films** (Kodak 2383 / 2393): colour negative, slide, cine negative and B&W negative films, by type or by brand; B&W films on Multigrade paper grades 00–5, slides scanned directly.
+- **Film comparison**: the same photo developed on every film, on one page.
+- **Film edge**: each film's real edge print and sprockets, or your own words; from 135 and 120 to cine gauges (Super 8 / 16, 35 mm, 65 mm, IMAX).
+- **Date back**: the day the photo was taken, with its order, size and brightness adjustable, or written by hand.
+- **Effects**: grain, halation, light leaks and edge burn, diffusion filters, lens character (swirl, Petzval, vintage, toy), anti-halation removal.
+
+### Editor
+
+- **Tools in the order light travels**: Frame · Lens · Exposure · Film · Paper · Finish; with No Film only those that apply remain. The picture follows a slider live, and zoomed in, the part on screen is developed at full detail.
+- **Frame**: crop, straighten, rotate, flip; vertical and horizontal perspective, and Auto, which squares the picture to its own straight lines.
+- **Repair**: finds dust and scratches by itself; or tap, brush or clone, with a source of your choice.
+- **Exposure**: metering, a white-balance eyedropper, a decode curve.
+- **Finish**: light, colour, HSL, curves, colour balance with four wheels, channel mixer; LUTs (.cube import) and finish presets; watermarks dragged, pinched and turned right on the photo.
+- **Local adjustments**: linear, radial, brush and luminance range, plus automatic subject, people and sky masks; combined by add, subtract and intersect; they can also act on the negative, before the exposure.
+- **HDR**: brighter than white on HDR screens; exports carry a gain map.
+- **Nothing is final**: global undo / redo, an edit history for every photo, hold to see the original; originals are never changed.
+
+### Negatives (library)
+
+- **Sources**: develop straight from the system library (no copy), import from Files or a card's whole DCIM folder, or share from Photos; RAW from every major maker.
+- **Browsing**: pinch to zoom as in Photos (1 / 3 / 5 / 15 a row); 1–5 stars, favourites, filters and sorting; side-by-side compare; a photo info page.
+- **Recipes**: a library of your own; paste only the parts you choose, onto one photo or many; a default film for new photos; virtual copies, each with its own look.
+- **Half-frame pairs and double exposures**: two photos on one 135 strip, or added as light into one; both can be edited again.
+- **Housekeeping**: culling, batch export, Recently Deleted (30 days), export of the originals; auto backup to a folder you pick (iCloud Drive, say).
+
+### Light Table
+
+- Photos laid on a light box at their negative's real size in millimetres, with an EDR backlight, a lamp switch, a loupe (hold to lean in to 8×) and a full-screen slideshow.
+- Export the whole table as one picture, as a sheet with a ruler, or as a poster.
+
+### Export
+
+- JPEG / 10-bit HEIF / 16-bit TIFF / PNG in sRGB / Display P3 / Adobe RGB / ProPhoto, with three presets.
+- Choose the size (megapixels, long or short edge), a print resolution and your own file names; a size estimate before you export.
+- 48 MP exports at full size, with the film edge too; phones short of memory scale it down by themselves.
+
+### Experimental features (off by default)
+
+- Turned on in Settings › General: video in the film's colours (4K / 1080p, no grain) and the 92 films the engine has added. Unfinished, and may be unstable.
 
 ## Supported devices
 
