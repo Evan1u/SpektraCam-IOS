@@ -1,5 +1,5 @@
-//  PhotoLibraryView+Wall.swift — the filter chips, sort menu and the wall itself (sections, tiles, context menus).
-//  Split out of PhotoLibraryView.swift (2026-12-03).
+//  PhotoLibraryView+Wall.swift — the filter chips and sort menu, and what the wall (`PhotoGrid`) shows of the library: its
+//  photos in order, their tiles, sections and menus. Split out of PhotoLibraryView.swift (2026-12-03).
 
 import SwiftUI
 import PhotosUI
@@ -18,6 +18,7 @@ extension PhotoLibraryView {
                     .monospacedDigit()
                     .foregroundStyle(Color.labCream.opacity(0.5))
             } else {
+                ScrollViewReader { row in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         if source == "photos" { chip(String(localized: "系统相册"), "photos", symbol: "photo.on.rectangle") }
@@ -28,10 +29,17 @@ extension PhotoLibraryView {
                         chip(String(localized: "已调色"), "edited")
                         chip("RAW", "raw")
                         if count("pair") > 0 { chip(String(localized: "双拼"), "pair") }
-                        filmChip
+                        starChip.id("stars")
+                        filmChip.id("film")
                         if !model.trash.isEmpty { trashChip }
                     }
-                    .padding(.horizontal, 1)
+                }
+                // Off at the screen's edge on the left, and the last one clear of the soft edge on the right.
+                .contentMargins(.leading, 14, for: .scrollContent)
+                .contentMargins(.trailing, 32, for: .scrollContent)
+                .padding(.leading, -14)
+                // The chosen one into sight: at the row's soft edge it stayed half hidden.
+                .onChange(of: filter, initial: true) { withAnimation(.snappy) { row.scrollTo(["film", "stars"].first { filter.hasPrefix($0 + ":") } ?? filter, anchor: .center) } }
                 }
                 // Clipped, with a soft edge: the chips used to run on under the sort button.
                 .mask(LinearGradient(stops: [.init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
@@ -39,6 +47,7 @@ extension PhotoLibraryView {
                 if showingSystemPhotos { PhotoAlbumMenu(feed: photosFeed) } else { cullButton; sortMenu.fixedSize() }
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)        // as large as fits the capsules
     }
 
     /// 挑片, always in reach beside the sort (it was the last chip of the row, off screen); the count of
@@ -54,6 +63,7 @@ extension PhotoLibraryView {
                 .overlay(alignment: .topTrailing) {
                     if unexported > 0 {
                         Text("\(unexported)")
+                            .fixedSize()
                             .font(.system(.caption2, weight: .bold).monospacedDigit())
                             .foregroundStyle(.black)
                             .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
@@ -66,6 +76,7 @@ extension PhotoLibraryView {
         .fixedSize()
         .padding(6).contentShape(Rectangle()).padding(-6)   // a 44 pt target around the 32 pt circle
         .accessibilityLabel(unexported > 0 ? String(localized: "挑片，\(unexported) 张没导出") : String(localized: "挑片"))
+        .accessibilityRemoveTraits(.isSelected)      // a checkmark symbol brings it along
     }
 
     /// One filter, a tap away; the chosen one lit in amber.
@@ -85,6 +96,8 @@ extension PhotoLibraryView {
             .background(on ? AnyShapeStyle(Color.labRed) : AnyShapeStyle(Color.white.opacity(0.07)), in: Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .id(value)
     }
 
     /// 最近删除 (a sheet, not a filter), while anything is in it.
@@ -105,16 +118,36 @@ extension PhotoLibraryView {
 
     /// The films some photo is on, by how many.
     var filmChip: some View {
-        let on = filter.hasPrefix("film:")
-        return Menu {
+        menuChip(String(localized: "胶片"), "film", on: filter.hasPrefix("film:")) {
             let films = Dictionary(grouping: model.library, by: \.recipe.filmID).sorted { $0.value.count > $1.value.count }
             ForEach(films, id: \.key) { film, photos in
                 Button("\(model.filmName(for: film)) · \(photos.count)") { filter = "film:" + film }
             }
-        } label: {
+        }
+    }
+
+    /// 星级: so many stars or more, or the photos that have none.
+    var starChip: some View {
+        menuChip(String(localized: "星级"), "star", on: filter.hasPrefix("stars:")) {
+            ForEach([5, 4, 3, 2, 1, 0], id: \.self) { n in
+                Button("\(Self.starsTitle(n)) · \(count("stars:\(n)"))") { filter = "stars:\(n)" }
+            }
+        }
+    }
+
+    static func starsTitle(_ n: Int) -> String {
+        switch n {
+        case 0: String(localized: "没评星")
+        case 5: String(localized: "5 星")
+        default: String(localized: "\(n) 星及以上")
+        }
+    }
+
+    private func menuChip(_ title: String, _ symbol: String, on: Bool, @ViewBuilder items: () -> some View) -> some View {
+        Menu(content: items) {
             HStack(spacing: 4) {
-                Image(systemName: "film").font(.system(size: 10, weight: .semibold))
-                Text(on ? filterTitle : String(localized: "胶片"))
+                Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+                Text(on ? filterTitle : title)
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
             }
             .font(.system(.caption, weight: .semibold))
@@ -123,6 +156,7 @@ extension PhotoLibraryView {
             .foregroundStyle(on ? Color.black : Color.labCream.opacity(0.8))
             .background(on ? AnyShapeStyle(Color.labRed) : AnyShapeStyle(Color.white.opacity(0.07)), in: Capsule())
         }
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     // MARK: - filters
@@ -137,18 +171,24 @@ extension PhotoLibraryView {
         case "pair": return p.pair != nil
         default:
             if f.hasPrefix("film:") { return p.recipe.filmID == String(f.dropFirst(5)) }
+            if f.hasPrefix("stars:"), let n = Int(f.dropFirst(6)) { return n == 0 ? p.rating == 0 : p.rating >= n }
             return true
         }
     }
 
     var visiblePhotos: [LibraryPhoto] {
         let shown = model.library.filter { matches($0, filter) }
-        func date(_ p: LibraryPhoto) -> Date { sort == "shot" ? (p.capturedAt ?? p.createdAt) : p.createdAt }
+        func date(_ p: LibraryPhoto) -> Date { sort == "shot" ? p.takenAt : p.createdAt }
         let newest: [LibraryPhoto]
         if sort == "film" {
+            // The films in order of their names, once: comparing the names of every two photos held a large wall up.
+            var films: [(id: String, name: String)] = Set(shown.map(\.recipe.filmID)).map { ($0, model.filmName(for: $0)) }
+            films.sort { a, b in a.name == b.name ? a.id < b.id : a.name.localizedStandardCompare(b.name) == .orderedAscending }
+            var place: [String: Int] = [:]
+            for (i, film) in films.enumerated() { place[film.id] = i }
             newest = shown.sorted {
-                let a = model.filmName(for: $0.recipe.filmID), b = model.filmName(for: $1.recipe.filmID)
-                return a == b ? $0.createdAt > $1.createdAt : a.localizedStandardCompare(b) == .orderedAscending
+                let a = place[$0.recipe.filmID] ?? 0, b = place[$1.recipe.filmID] ?? 0
+                return a == b ? $0.createdAt > $1.createdAt : a < b
             }
             return oldestFirst ? Array(newest.reversed()) : newest
         }
@@ -191,304 +231,152 @@ extension PhotoLibraryView {
         case "photos": return String(localized: "系统相册")
         default:
             if filter.hasPrefix("film:") { return model.filmName(for: String(filter.dropFirst(5))) }
+            if filter.hasPrefix("stars:"), let n = Int(filter.dropFirst(6)) { return Self.starsTitle(n) }
             return String(localized: "全部照片")
         }
     }
 
-    /// The wall in sections: a day each (by the date the sort uses), or a film each when sorted by film.
-    var sections: [(key: String, title: String, photos: [LibraryPhoto])] {
-        var out: [(key: String, title: String, photos: [LibraryPhoto])] = []
+    // MARK: - the wall
+
+    /// Tiles a row. The steps there were before 2026-12-27 (2, 4, 7, 10, 14) come to the nearest there is.
+    var level: Binding<Int> {
+        func away(_ n: Int) -> Double { abs(log(Double(n) / Double(max(columnCount, 1)))) }
+        return Binding { PhotoGrid.levels.min { away($0) < away($1) } ?? 3 } set: { columnCount = $0 }
+    }
+
+    var foot: CGFloat { selecting ? 148 : 100 }
+
+    /// The photo's large develop; made, if there is none, once its tile has stood there a moment.
+    func large(_ id: UUID) async -> UIImage? {
+        if let kept = model.keptLargeDevelop(for: id) { return kept }
+        try? await Task.sleep(for: .seconds(0.5))
+        return Task.isCancelled ? nil : await model.largeDevelop(for: id)
+    }
+
+    var libraryWall: PhotoGrid {
+        let photos = visiblePhotos
+        return PhotoGrid(
+            header: AnyView(top(photos.count)), photos: .kept(photos), level: level, foot: foot,
+            face: { face(photos[$0], $1) }, large: { await large(photos[$0].id) }, words: { words(photos[$0]) },
+            section: { section(photos[$0], months: $1) }, heading: { heading(photos[$0], months: $1) }, named: sort == "film",
+            sought: model.editor.closedPhotoID.flatMap { id in photos.firstIndex { $0.id == id } },
+            going: going.flatMap { g in photos.firstIndex { $0.id == g.id }.map { ($0, g.turn) } },
+            tap: { if selected.remove(photos[$0].id) == nil { selected.insert(photos[$0].id) } },
+            // 查看 first, as Photos does (the owner, 2026-11-17); 编辑 is in the viewer and the long-press menu.
+            viewer: selecting ? nil : { opened in
+                AnyView(PhotoViewer(model: model, ids: photos.map(\.id), opened: opened, current: opened.id).environment(model))
+            },
+            menu: { selecting ? nil : menu(photos[$0], at: $1) },       // while selecting, a finger held and moved is a slide
+            // Every photo from the first to the finger (in the wall's order) is selected, or taken out when the first one was.
+            slide: !selecting ? nil : { from, to, begins in
+                if begins { sliding = (selected, !selected.contains(photos[from].id)) }
+                guard let sliding else { return }
+                let range = photos[min(from, to)...max(from, to)].map(\.id)
+                let next = sliding.adding ? sliding.base.union(range) : sliding.base.subtracting(range)
+                if next != selected { selected = next }
+            })
+    }
+
+    func face(_ photo: LibraryPhoto, _ level: Int) -> TileFace {
+        var face = TileFace(picture: .kept(photo.thumbnail))
+        face.selected = selecting ? selected.contains(photo.id) : nil
+        face.developing = model.developingIDs.contains(photo.id)
+        if level < 10 {             // smaller, the marks cover a third of the picture
+            face.edited = photo.isEdited
+            face.signs = [(photo.captured, "camera.fill"), (photo.pair != nil, "rectangle.split.2x1.fill"),
+                          (photo.double != nil, "square.2.layers.3d.fill"), (photo.variantOf != nil, "square.on.square")]
+                .compactMap { $0.0 ? $0.1 : nil }
+            face.hdr = photo.recipe.hdr == true
+            face.favorite = photo.favorite
+            face.rating = photo.rating
+        }
+        if level < 5 {
+            face.name = model.shortFilmName(for: photo.recipe.filmID)
+            face.source = model.recipeSourcePhotoID == photo.id
+        }
+        return face
+    }
+
+    func words(_ photo: LibraryPhoto) -> (label: String, value: String) {
+        (photo.name, [model.recipeSourcePhotoID == photo.id ? String(localized: "配方来源") : nil,
+                      model.filmName(for: photo.recipe.filmID),
+                      photo.isEdited ? String(localized: "已调色") : nil,
+                      photo.rating > 0 ? String(localized: "\(photo.rating) 星") : nil,
+                      photo.favorite ? String(localized: "已收藏") : nil].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    /// The date the wall's order goes by.
+    private func date(_ photo: LibraryPhoto) -> Date { sort == "shot" ? photo.takenAt : photo.createdAt }
+
+    private func section(_ photo: LibraryPhoto, months: Bool) -> AnyHashable {
+        sort == "film" ? photo.recipe.filmID : Self.start(date(photo), months: months)
+    }
+
+    private func heading(_ photo: LibraryPhoto, months: Bool) -> String {
+        sort == "film" ? model.filmName(for: photo.recipe.filmID) : Self.title(date(photo), months: months)
+    }
+
+    /// The day a photo stands under; zoomed out, the month.
+    static func start(_ date: Date, months: Bool) -> Date {
         let calendar = Calendar.current
-        for p in visiblePhotos {
-            let key: String, title: String
-            if sort == "film" {
-                key = p.recipe.filmID
-                title = model.filmName(for: key)
-            } else {
-                let date = sort == "shot" ? (p.capturedAt ?? p.createdAt) : p.createdAt
-                if dense {
-                    // Zoomed out: a section a month.
-                    let month = calendar.date(from: calendar.dateComponents([.year, .month], from: date)) ?? date
-                    key = "m" + String(month.timeIntervalSince1970)
-                    title = month.formatted(.dateTime.year().month(.wide))
-                    if out.last?.key == key { out[out.count - 1].photos.append(p) } else { out.append((key, title, [p])) }
-                    continue
-                }
-                let day = calendar.startOfDay(for: date)
-                key = String(day.timeIntervalSince1970)
-                title = calendar.isDateInToday(day) ? String(localized: "今天") : calendar.isDateInYesterday(day) ? String(localized: "昨天")
-                    // Date only: `.year(.omitted)` on a date style brought the time back ("0:00").
-                    : calendar.isDate(day, equalTo: .now, toGranularity: .year)
-                        ? day.formatted(.dateTime.month().day().weekday())
-                        : day.formatted(.dateTime.year().month().day().weekday())
-            }
-            if out.last?.key == key { out[out.count - 1].photos.append(p) } else { out.append((key, title, [p])) }
+        return months ? calendar.dateInterval(of: .month, for: date)?.start ?? date : calendar.startOfDay(for: date)
+    }
+
+    static func title(_ date: Date, months: Bool) -> String {
+        let calendar = Calendar.current
+        return months ? date.formatted(.dateTime.year().month(.wide))
+            : calendar.isDateInToday(date) ? String(localized: "今天") : calendar.isDateInYesterday(date) ? String(localized: "昨天")
+            // Date only: `.year(.omitted)` on a date style brought the time back ("0:00").
+            : calendar.isDate(date, equalTo: .now, toGranularity: .year)
+                ? date.formatted(.dateTime.month().day().weekday())
+                : date.formatted(.dateTime.year().month().day().weekday())
+    }
+
+    /// A photo's long-press menu; `frame` is its tile's, in the window.
+    func menu(_ photo: LibraryPhoto, at frame: CGRect) -> UIMenu {
+        func item(_ title: String, _ symbol: String, _ attributes: UIMenuElement.Attributes = [], _ run: @escaping @MainActor () async -> Void) -> UIAction {
+            UIAction(title: title, image: UIImage(systemName: symbol), attributes: attributes) { _ in Task { await run() } }
         }
-        return out
-    }
+        func group(_ items: [UIMenuElement]) -> UIMenu { UIMenu(options: .displayInline, children: items) }
+        func isHere(_ id: UUID) -> Bool { model.library.contains { $0.id == id } }
 
-    /// Hold a tile, then slide: every tile from it to the finger (in the wall's order) is selected, or
-    /// deselected when the first one already was — as in Photos.
-    /// shortcut: no auto-scroll at the screen's edge; lift, scroll and slide again.
-    func slideSelect(at point: CGPoint) {
-        guard let hit = tileFrames.first(where: { $0.value.contains(point) })?.key else { return }
-        if slide == nil {
-            let order = sections.flatMap { $0.photos.map(\.id) }
-            guard let i = order.firstIndex(of: hit) else { return }
-            slide = SlideRun(order: order, anchor: i, adding: !selected.contains(hit), base: selected)
+        // The three used most, as a row of icons on top (as Photos does).
+        let first = group([
+            item(String(localized: "编辑"), "slider.horizontal.3") { await model.openLibraryPhoto(photo.id) },
+            item(photo.favorite ? String(localized: "取消收藏") : String(localized: "加入收藏"), photo.favorite ? "heart.slash" : "heart") { model.toggleFavorite(photo.id) },
+            item(String(localized: "信息"), "info.circle") { infoFor = photo.id }
+        ])
+        first.preferredElementSize = .medium
+        let stars = UIMenu(title: String(localized: "星级"), image: UIImage(systemName: photo.rating > 0 ? "star.fill" : "star"), children: [5, 4, 3, 2, 1, 0].prefix(photo.rating > 0 ? 6 : 5).map { n in
+            let rate = item(n == 0 ? String(localized: "去掉星级") : String(localized: "\(n) 星"), n == 0 ? "star.slash" : "star") { model.rate([photo.id], n) }
+            rate.state = photo.rating == n ? .on : .off
+            return rate
+        })
+
+        var recipe = [item(String(localized: "复制配方"), "doc.on.doc") { copyRecipe(from: photo.id) }]
+        if let copied = model.clipboardRecipe {
+            if model.recipeSourcePhotoID != photo.id {
+                recipe.append(item(String(localized: "粘贴配方 · \(model.filmName(for: copied.filmID))"), "doc.on.clipboard") { await model.pasteRecipe(to: [photo.id]) })
+            }
+            recipe.append(item(String(localized: "清除复制的配方"), "xmark.circle") { model.clearClipboard() })
         }
-        guard let run = slide, let i = run.order.firstIndex(of: hit) else { return }
-        var range = Set(run.order[min(run.anchor, i)...max(run.anchor, i)])
-        let next = run.adding ? run.base.union(range) : run.base.subtracting(range)
-        if next != selected { selected = next }
-    }
 
-    var wall: some View {
-        LazyVGrid(columns: columns, spacing: dense ? 1 : 2, pinnedViews: [.sectionHeaders]) {
-            ForEach(sections, id: \.key) { section in
-                Section {
-                    ForEach(section.photos) { photo in
-                        wallTile(photo)
-                    }
-                } header: {
-                    // A floating label, as Photos pins its dates: a full-width bar stuck at the top looked abrupt.
-                    HStack {
-                        HStack(spacing: 6) {
-                            Text(section.title).font(.system(.footnote, weight: .semibold))
-                            Text(String(localized: "\(section.photos.count) 张")).font(.system(.caption2, design: .monospaced, weight: .medium))
-                                .foregroundStyle(Color.labCream.opacity(0.55))
-                        }
-                        .foregroundStyle(Color.labCream)
-                        .padding(.horizontal, 11)
-                        .frame(height: 28)
-                        .labGlass(in: Capsule())
-                        .background(Color.labInk.opacity(0.35), in: Capsule())
-                        Spacer()
-                    }
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 12)
-                }
-            }
+        var more: [UIMenuElement] = [UIMenu(title: String(localized: "建立副本"), image: UIImage(systemName: "plus.square.on.square"), children: [
+            item(String(localized: "复制当前调整"), "square.on.square") { model.makeVariant(of: photo.id, clone: true) },
+            item(String(localized: "从头开始"), "square.dashed") { model.makeVariant(of: photo.id, clone: false) }
+        ])]
+        // Made again only while the two pictures it is of are still here.
+        if let spec = photo.double, isHere(spec.bottom), isHere(spec.top) {
+            more.append(item(String(localized: "编辑多重曝光"), "square.2.layers.3d") { doubling = Composing(spec: spec, replacing: photo.id) })
         }
-        .coordinateSpace(.named("wall"))
-        .gesture(SlideSelectRecognizer(enabled: selecting) { slideSelect(at: $0) } ended: { slide = nil })
-    }
+        if let spec = photo.pair, isHere(spec.left), isHere(spec.right) {
+            more.append(item(String(localized: "编辑双拼"), "rectangle.split.2x1") { pairing = Composing(spec: spec, replacing: photo.id) })
+        }
 
-    func wallTile(_ photo: LibraryPhoto) -> some View {
-            Group {
-                // While selecting, a long press starts a slide, not the menu.
-                if selecting { photoTile(photo) } else {
-                photoTile(photo)
-                    .contextMenu {
-                        // The three used most, as a row of icons on top (as Photos does).
-                        ControlGroup {
-                            Button {
-                                Task { @MainActor in await model.openLibraryPhoto(photo.id) }
-                            } label: {
-                                Label(String(localized: "编辑"), systemImage: "slider.horizontal.3")
-                            }
-                            Button {
-                                model.toggleFavorite(photo.id)
-                            } label: {
-                                Label(photo.favorite ? String(localized: "取消收藏") : String(localized: "收藏"), systemImage: photo.favorite ? "heart.slash" : "heart")
-                            }
-                            Button { infoFor = photo.id } label: { Label(String(localized: "信息"), systemImage: "info.circle") }
-                        }
-                        Section {
-                            recipeButtons(photo)
-                        }
-                        Section {
-                            Menu {
-                                Button { model.makeVariant(of: photo.id, clone: true) } label: {
-                                    Label(String(localized: "复制当前调整"), systemImage: "square.on.square")
-                                }
-                                Button { model.makeVariant(of: photo.id, clone: false) } label: {
-                                    Label(String(localized: "从头开始"), systemImage: "square.dashed")
-                                }
-                            } label: { Label(String(localized: "建立副本"), systemImage: "plus.square.on.square") }
-                            if let spec = photo.double,
-                               model.library.contains(where: { $0.id == spec.bottom }),
-                               model.library.contains(where: { $0.id == spec.top }) {
-                                Button {
-                                    doubleReplacing = photo.id
-                                    doubling = spec
-                                } label: { Label(String(localized: "编辑多重曝光"), systemImage: "square.2.layers.3d") }
-                            }
-                            // A pair whose two pictures are still here can be made again: places, exposures, which is first.
-                            if let spec = photo.pair,
-                               model.library.contains(where: { $0.id == spec.left }),
-                               model.library.contains(where: { $0.id == spec.right }) {
-                                Button {
-                                    pairReplacing = photo.id
-                                    pairing = spec
-                                } label: { Label(String(localized: "编辑双拼"), systemImage: "rectangle.split.2x1") }
-                            }
-                        }
-                        Section {
-                            Button { Task { await model.shareOriginal(photo.id) } } label: {
-                                Label(String(localized: "导出原片"), systemImage: "doc.badge.arrow.up")
-                            }
-                        }
-                        Divider()
-                        Button(role: .destructive) {
-                            deleteIDs = [photo.id]
-                            showingDelete = true
-                        } label: {
-                            Label(String(localized: "删除"), systemImage: "trash")
-                        }
-                    }
-                }
-            }
-            // Only while selecting (slide select needs them): every tile writing its frame into the page's state on
-            // every frame of a pinch's column change re-laid the whole wall per frame, and the pinch stuttered.
-            // `selecting` is part of the value, so turning selection on reports each tile once.
-            .onGeometryChange(for: CGRect.self) { [tracking = selecting] in tracking ? $0.frame(in: .named("wall")) : .zero } action: { f in
-                if selecting { tileFrames[photo.id] = f } else if !tileFrames.isEmpty { tileFrames = [:] }
-            }
-            .onDisappear { if selecting { tileFrames[photo.id] = nil } }
-    }
-
-    func photoTile(_ photo: LibraryPhoto) -> some View {
-        let isSelected = selected.contains(photo.id)
-        let isRecipeSource = model.recipeSourcePhotoID == photo.id
-        let shape = RoundedRectangle(cornerRadius: dense ? 1 : 4, style: .continuous)
-
-        // Square cells filled edge to edge, as Photos' default grid.
-        return Color.labPanel
-            .aspectRatio(1, contentMode: .fit)
-            // The picture in a layer of its own: filling the square, a wide photo is wider than the tile, and the
-            // label laid out in the same ZStack started off the tile's left edge (the film name was cut).
-            .overlay {
-                Image(uiImage: photo.thumbnail)
-                    .resizable()
-                    .scaledToFill()
-            }
-            .overlay {
-                ZStack(alignment: .bottom) {
-                    Group {
-                        LinearGradient(colors: [.clear, .black.opacity(0.62)],
-                                       startPoint: .center, endPoint: .bottom)
-                        HStack(spacing: 4) {
-                            if photo.isEdited {
-                                Circle()
-                                    .fill(Color.labRed.opacity(0.92))
-                                    .frame(width: 4, height: 4)
-                            }
-                            if photo.captured {
-                                Image(systemName: "camera.fill").font(.system(.caption2, weight: .bold)).imageScale(.small)
-                                    .foregroundStyle(.white.opacity(0.8))
-                            }
-                            if photo.pair != nil {
-                                Image(systemName: "rectangle.split.2x1.fill").font(.system(.caption2, weight: .bold)).imageScale(.small)
-                                    .foregroundStyle(.white.opacity(0.8))
-                            }
-                            if photo.double != nil {
-                                Image(systemName: "square.2.layers.3d.fill").font(.system(.caption2, weight: .bold)).imageScale(.small)
-                                    .foregroundStyle(.white.opacity(0.8))
-                            }
-                            if photo.variantOf != nil {
-                                Image(systemName: "square.on.square").font(.system(.caption2, weight: .bold)).imageScale(.small)
-                                    .foregroundStyle(.white.opacity(0.8))
-                                    .accessibilityLabel(String(localized: "副本"))
-                            }
-                            if photo.recipe.hdr == true {
-                                Text("HDR").font(.system(.caption2, weight: .heavy)).foregroundStyle(Color.labRed)
-                            }
-                            if columnCount < 5 && !dense {
-                            Text(model.shortFilmName(for: photo.recipe.filmID))
-                                .font(.system(.caption2, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.92))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.9)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.bottom, 7)
-                    }
-
-                    if isSelected {
-                        Color.labRed.opacity(0.10)
-                    }
-                }
-            }
-            .clipShape(shape)
-            .dynamicTypeSize(...DynamicTypeSize.xLarge)   // marks inside a tile that can be 40 pt wide
-            // Being developed in the background (a camera shot): a soft mark, the wall stays usable.
-            .overlay {
-                if model.developingIDs.contains(photo.id) {
-                    ZStack {
-                        Color.black.opacity(0.3)
-                        ProgressView().controlSize(.small).tint(Color.labCream)
-                    }
-                    .clipShape(shape)
-                    .allowsHitTesting(false)
-                }
-            }
-            .overlay {
-                shape.strokeBorder(isSelected ? Color.labRed : Color.white.opacity(0.055),
-                                   lineWidth: isSelected ? 2 : 1)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if photo.favorite && !dense {
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.5), radius: 2)
-                        .padding(7)
-                        .accessibilityLabel(String(localized: "已收藏"))
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if selecting {
-                    ZStack {
-                        Circle()
-                            .fill(isSelected ? Color.labRed : Color.black.opacity(0.28))
-                        Circle()
-                            .strokeBorder(Color.white.opacity(isSelected ? 0 : 0.72), lineWidth: 1.5)
-                        if isSelected {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.white)
-                        }
-                    }
-                    .frame(width: 22, height: 22)
-                    .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
-                    .padding(6)
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                if isRecipeSource {
-                    HStack(spacing: 3) {
-                        Image(systemName: "doc.on.doc.fill")
-                            .font(.system(.caption2, weight: .bold)).imageScale(.small)
-                        Text(String(localized: "配方来源"))
-                            .font(.system(.caption2, weight: .semibold))
-                    }
-                    .foregroundStyle(Color.white.opacity(0.82))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3).frame(minHeight: 19)
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                    .background(Color.black.opacity(0.42), in: Capsule())
-                    .overlay {
-                        Capsule().stroke(Color.white.opacity(0.13), lineWidth: 1)
-                    }
-                    .padding(6)
-                }
-            }
-            .contentShape(shape)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(photo.name)
-            .accessibilityValue(isRecipeSource ? String(localized: "配方来源，已锁定")
-                                : (isSelected ? String(localized: "已选择") : ""))
-            .onTapGesture {
-                if selecting {
-                    guard !isRecipeSource else { return }
-                    if isSelected { selected.remove(photo.id) } else { selected.insert(photo.id) }
-                } else {
-                    // 查看 first, as Photos does (the owner, 2026-11-17); 编辑 is in the viewer and the long-press menu.
-                    viewing = Viewing(id: photo.id, ids: sections.flatMap { $0.photos.map(\.id) })
-                }
-            }
+        return UIMenu(children: [
+            first, group([stars]), group(recipe), group(more),
+            group([item(String(localized: "导出原片"), "doc.badge.arrow.up") { await model.shareOriginal(photo.id) }]),
+            group([item(String(localized: "删除"), "trash", .destructive) { (deleteIDs, deleteFrom, showingDelete) = ([photo.id], frame, true) }])
+        ])
     }
 }

@@ -71,6 +71,8 @@ enum RecipeGroup: String, CaseIterable, Codable, Sendable, Identifiable {
                 r.stripOrientation = source.stripOrientation; r.filmFormatMM = source.filmFormatMM; r.edgeText = source.edgeText
                 r.dateBackEnabled = source.dateBackEnabled; r.dateBackStyle = source.dateBackStyle
                 r.dateBackPlacement = source.dateBackPlacement; r.dateBackCorner = source.dateBackCorner
+                r.dateStamp = source.dateStamp; r.shootingData = source.shootingData
+                r.dateOrder = source.dateOrder; r.dateSize = source.dateSize; r.dateLight = source.dateLight
             case .finish:
                 r.adjustments = source.adjustments; r.localAdjustments = source.localAdjustments; r.hdr = source.hdr
             case .watermark: r.watermarks = source.watermarks

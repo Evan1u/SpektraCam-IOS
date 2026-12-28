@@ -186,17 +186,29 @@ enum PairComposer {
         return DecodedFrame(pixels: FloatRGBPixels(out), width: w, height: h)
     }
 
-    /// The piece as a 10-bit HEIF in ProPhoto, which `ImageDecoder` reads back into linear ProPhoto.
-    static func heif(_ piece: DecodedFrame) throws -> Data {
+    /// What the piece is multiplied by so its highlights fit the file, which ends at white: a hole metered up put its
+    /// sky past that and lost it. The level all but 0.2 % of it stays under becomes white, at most 1.6 stops down.
+    static func fit(_ piece: DecodedFrame) -> Float {
+        let n = piece.width * piece.height
+        let peaks = piece.pixels.withUnsafeBufferPointer { p in
+            stride(from: 0, to: n, by: (n / 100_000) | 1).map { max(p[$0 * 3], p[$0 * 3 + 1], p[$0 * 3 + 2]) }
+        }.sorted()
+        guard !peaks.isEmpty else { return 1 }
+        return min(1, max(1 / 3, 1 / max(peaks[(peaks.count - 1) * 998 / 1000], 0.001)))
+    }
+
+    /// The piece as a 10-bit HEIF in ProPhoto, which `ImageDecoder` reads back into linear ProPhoto, turned down to
+    /// `fit` the file; and by how many stops, for the 相机 meter (the film's own meter finds the level itself).
+    static func heif(_ piece: DecodedFrame) throws -> (file: Data, down: Double) {
         guard let linear = ImageDecoder.linearProPhoto,
               let proPhoto = CGColorSpace(name: CGColorSpace.rommrgb) else {
             throw DecodeError.unreadable("ProPhoto RGB is unavailable")
         }
-        let n = piece.width * piece.height
+        let n = piece.width * piece.height, k = fit(piece)
         var rgba = [Float16](repeating: 1, count: n * 4)
         piece.pixels.withUnsafeBufferPointer { p in
             for i in 0..<n {
-                rgba[i * 4] = Float16(p[i * 3]); rgba[i * 4 + 1] = Float16(p[i * 3 + 1]); rgba[i * 4 + 2] = Float16(p[i * 3 + 2])
+                for c in 0..<3 { rgba[i * 4 + c] = Float16(p[i * 3 + c] * k) }
             }
         }
         let data = rgba.withUnsafeBufferPointer { Data(buffer: $0) }
@@ -205,7 +217,8 @@ enum PairComposer {
                             format: .RGBAh, colorSpace: linear)
         let context = CIContext(options: [.cacheIntermediates: false])
         let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-        return try context.heif10Representation(of: image, colorSpace: proPhoto, options: [quality: 0.95])
+        let file = try GPUWork.run { try context.heif10Representation(of: image, colorSpace: proPhoto, options: [quality: 0.95]) }
+        return (file, -log2(Double(k)))
     }
 }
 
@@ -220,6 +233,8 @@ struct PairSheet: View {
     let done: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var working = false
+    /// Each photograph as it goes into its hole: the original, cropped and turned, without its film. By id.
+    @State private var pictures: [UUID: UIImage] = [:]
 
     private func photo(_ id: UUID) -> LibraryPhoto? { model.library.first { $0.id == id } }
 
@@ -243,7 +258,7 @@ struct PairSheet: View {
                         Text(String(localized: "竖排")).tag(true)
                     }
                     .pickerStyle(.segmented)
-                    .frame(maxWidth: 160)
+                    .fixedSize()
                     Button {
                         spec = spec.swapped
                     } label: {
@@ -270,7 +285,7 @@ struct PairSheet: View {
                     }
                     Text(String(localized: "两格各自测光，先拉到中灰，这里再各自加减。双击标题归零。"))
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.labDim)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 }
@@ -283,13 +298,13 @@ struct PairSheet: View {
                     }
                 } label: {
                     HStack {
-                        if working { ProgressView().tint(.white) }
+                        if working { ProgressView().tint(.black) }
                         Text(working ? String(localized: "正在合成…") : replacing == nil ? String(localized: "生成双拼") : String(localized: "更新双拼"))
                     }
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .background(Color.labRed, in: Capsule())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.black)
                 }
                 .buttonStyle(.plain)
                 .disabled(working)
@@ -305,6 +320,12 @@ struct PairSheet: View {
         }
         .tint(Color.labRed)
         .labSheetBackground()
+        .libraryNote(model)
+        .task {
+            for id in [spec.left, spec.right] where pictures[id] == nil {
+                pictures[id] = await model.originalPreview(for: id, longEdge: 1200) ?? photo(id)?.picture
+            }
+        }
     }
 
     /// A hole's 冷暖 and 品绿, nil kept for neutral.
@@ -320,11 +341,11 @@ struct PairSheet: View {
         .padding(.top, 6)
     }
 
-    /// The two holes from the wall thumbnails, each brightened by its meter and its stops.
+    /// The two holes, each brightened by its stops.
     private var preview: some View {
         let holes = Group {
-            if let l = photo(spec.left) { PairHoleView(photo: l, place: $spec.leftPlace, ev: spec.leftEV, colour: spec.leftColour, turned: spec.isTurned) }
-            if let r = photo(spec.right) { PairHoleView(photo: r, place: $spec.rightPlace, ev: spec.rightEV, colour: spec.rightColour, turned: spec.isTurned) }
+            PairHoleView(picture: pictures[spec.left], place: $spec.leftPlace, ev: spec.leftEV, colour: spec.leftColour, turned: spec.isTurned)
+            PairHoleView(picture: pictures[spec.right], place: $spec.rightPlace, ev: spec.rightEV, colour: spec.rightColour, turned: spec.isTurned)
         }
         return VStack(spacing: 6) {
             Group {
@@ -336,27 +357,25 @@ struct PairSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: 4))
             Text(String(localized: "拖动选取画面，双指缩放取局部，双击恢复整幅"))
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.labDim)
         }
     }
 }
 
 /// One hole: the picture under it, moved with a finger and zoomed with two.
 struct PairHoleView: View {
-    let photo: LibraryPhoto
+    let picture: UIImage?
     @Binding var place: PairPlacement
     let ev: Double
     var colour: PairColour? = nil
     var turned = false
-    @State private var start: PairPlacement?
 
     var body: some View {
         GeometryReader { geo in
-            let image = photo.thumbnail.size
+            let image = picture?.size ?? geo.size
             let r = PairComposer.window(place, in: image, turned: turned)
             let shown = CGSize(width: geo.size.width / r.width, height: geo.size.height / r.height)
-            Image(uiImage: photo.thumbnail)
-                .resizable()
+            Group { if let picture { Image(uiImage: picture).resizable() } else { ProgressView().tint(Color.labCream) } }
                 .frame(width: shown.width, height: shown.height)
                 .offset(x: -r.minX * shown.width, y: -r.minY * shown.height)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -368,27 +387,13 @@ struct PairHoleView: View {
                 .overlay((colour?.warm ?? 0) >= 0 ? Color.orange.opacity((colour?.warm ?? 0) * 0.25) : Color.blue.opacity(-(colour?.warm ?? 0) * 0.25))
                 .overlay((colour?.tint ?? 0) >= 0 ? Color.pink.opacity((colour?.tint ?? 0) * 0.2) : Color.green.opacity(-(colour?.tint ?? 0) * 0.2))
                 .contentShape(Rectangle())
-                .gesture(
-                    DragGesture()
-                        .onChanged { g in
-                            let s = start ?? place
-                            start = s
-                            var p = s
-                            p.cx -= g.translation.width / shown.width
-                            p.cy -= g.translation.height / shown.height
-                            place = PairComposer.clamped(p, in: image, turned: turned)
-                        }
-                        .onEnded { _ in start = nil }
-                        .simultaneously(with: MagnifyGesture()
-                            .onChanged { g in
-                                let s = start ?? place
-                                start = s
-                                var p = s
-                                p.zoom = s.zoom * g.magnification
-                                place = PairComposer.clamped(p, in: image, turned: turned)
-                            }
-                            .onEnded { _ in start = nil })
-                )
+                .placed { move, spread in
+                    var p = place
+                    p.zoom *= spread
+                    p.cx -= move.width / shown.width
+                    p.cy -= move.height / shown.height
+                    place = PairComposer.clamped(p, in: image, turned: turned)
+                }
                 .onTapGesture(count: 2) { place = PairPlacement() }
         }
         .aspectRatio(PairComposer.holeAspect(turned: turned), contentMode: .fit)

@@ -17,7 +17,12 @@ extension ViewModel {
     /// develop the viewer, the light table and the editor's first picture read. Nothing goes to Photos (the owner,
     /// 2026-11-17: exporting every shot was slow; 导出 is a choice).
     func queueDevelop(_ id: UUID) {
-        developQueue.append(id)
+        note(undeveloped: [id])
+        enqueue(id)
+    }
+
+    private func enqueue(_ id: UUID) {
+        if !developQueue.contains(id) { developQueue.append(id) }       // its turn takes the look it has then
         developingIDs.insert(id)
         developPending = developQueue.count + (developRunning ? 1 : 0)
         guard !developRunning else { return }
@@ -33,7 +38,7 @@ extension ViewModel {
                 self.developPending = self.developQueue.count + 1
                 NSLog("SpektraLab develop: %@ (%d waiting)", id.uuidString, self.developQueue.count)
                 await self.developForViewing(id)
-                self.developingIDs.remove(id)
+                if !self.developQueue.contains(id) { self.developingIDs.remove(id) }
             }
             self.developRunning = false
             self.developPending = 0
@@ -41,18 +46,47 @@ extension ViewModel {
         }
     }
 
+    private static let undevelopedKey = "SpektraLab.undeveloped"
+
+    /// Notes the photos whose wall picture is older than their look, until it is made: iOS may end the app first.
+    func note(undeveloped ids: [UUID], _ waiting: Bool = true) {
+        let ids = ids.map(\.uuidString)
+        let kept = (UserDefaults.standard.stringArray(forKey: Self.undevelopedKey) ?? []).filter { !ids.contains($0) }
+        UserDefaults.standard.set(waiting ? kept + ids : kept, forKey: Self.undevelopedKey)
+    }
+
+    /// The develops the last run of the app did not get to: one more try each. They are noted again only as the app is left
+    /// (`sceneWentToBackground`), so a photo that brings the app down does it once more, not at every launch.
+    func resumeDevelops() {
+        #if DEBUG
+        if DebugHooks.scratchLibrary != nil { return }      // the owner's notes stay for the owner's library
+        #endif
+        let noted = (UserDefaults.standard.stringArray(forKey: Self.undevelopedKey) ?? []).compactMap(UUID.init)
+        UserDefaults.standard.removeObject(forKey: Self.undevelopedKey)
+        noted.filter(Set(library.map(\.id)).contains).forEach(enqueue)
+    }
+
     /// One develop at the large size (3072 px): kept as the large develop and, scaled, as the wall's thumbnail.
     func developForViewing(_ id: UUID) async {
         guard let photo = library.first(where: { $0.id == id }) else { return }
         let started = Date()
         guard let large = try? await renderThumbnail(for: photo, recipe: photo.recipe, longEdge: Self.largeDevelopEdge, timed: true),
-              let cg = large.cgImage, let i = library.firstIndex(where: { $0.id == id }) else { return }
-        let thumb = LibraryThumbnail.downscale(cg)
+              let cg = large.cgImage else { return }
+        guard unchanged(photo) else {                    // a look pasted meanwhile: once more, with that
+            if library.contains(where: { $0.id == id }) { enqueue(id) }
+            return
+        }
+        let thumbFile = thumbnailURL(for: id)
+        let thumb = await Task.detached(priority: .userInitiated) {         // the viewfinder is running
+            let small = LibraryThumbnail.downscale(cg)
+            return (try? LibraryThumbnail.saveJPEG(small, to: thumbFile)) ?? small
+        }.value
+        guard let i = library.firstIndex(where: { $0.id == id }) else { return }
         library[i].thumbnail = thumb
-        try? LibraryThumbnail.saveJPEG(thumb, to: thumbnailURL(for: id))
         saveLibraryManifest()
         // After the thumbnail, so the large develop is the newer file (`largeDevelop`'s freshness test).
-        if let data = large.jpegData(compressionQuality: 0.9) { try? data.write(to: largeDevelopURL(for: id), options: .atomic) }
+        _ = await keepLarge(large, for: id)
+        if !developQueue.contains(id) { note(undeveloped: [id], false) }        // else changed again meanwhile
         // The editor's frame too, so opening this shot skips its RAW decode.
         if let photo = library.first(where: { $0.id == id }), let data = try? await originalData(for: photo) {
             let hint = photo.typeIdentifier.flatMap(UTType.init), cache = previewFrameURL(for: id)
@@ -63,7 +97,8 @@ extension ViewModel {
 
     /// Develop and export these photos to Photos one by one, each with its own look, without showing
     /// the editor. Returns how many made it.
-    /// `replacingOld`: a photo's print already in Photos goes to Recently Deleted once its new one is saved.
+    /// `replacingOld`: a photo's print already in Photos goes to Recently Deleted once its new one is saved — all of them
+    /// at the end, so iOS asks once, not at every photo.
     func exportPhotos(_ ids: [UUID], replacingOld: Bool = false) async -> Int {
         guard editingPhotoID == nil else { return 0 }
         // A develop (auto-develop) holding the engine: wait for it rather than doing nothing.
@@ -72,26 +107,27 @@ extension ViewModel {
         batchExporting = true
         defer { batchExporting = false; libraryBusy = nil }
         var done = 0
-        var exported: [UUID] = []
+        var old: [String] = []
+        var why = ""            // the last one's that failed
+        func failed() { if case .failed(let reason) = state { why = "\n" + reason } }
         for (i, id) in ids.enumerated() {
             libraryBusy = nil   // `openLibraryPhoto` refuses while the wall is busy
             await openLibraryPhoto(id)
-            guard editingPhotoID == id else { continue }
+            guard editingPhotoID == id else { failed(); continue }
             libraryBusy = String(localized: "正在导出 \(i + 1)/\(ids.count)")
             let before = library.first(where: { $0.id == id })?.exportedAt
-            await export(toPhotos: true, replacing: replacingOld ? previousPrint()?.assetID : nil)
+            let print = replacingOld ? previousPrint()?.assetID : nil
+            await export(toPhotos: true)
             // A new export date, not an old one: a photo exported before counted as done even when this one failed.
             let after = library.first(where: { $0.id == id })?.exportedAt
-            if let after, after != before { done += 1; exported.append(id) }
+            if let after, after != before { done += 1; old += [print].compactMap { $0 } } else { failed() }
             closeEditor()
         }
-        // Thumbnails after the batch: each opens its own engine session, which must not land
-        // between an export's open and its render.
-        for id in exported {
-            libraryBusy = String(localized: "正在更新缩略图…")
-            if let recipe = library.first(where: { $0.id == id })?.recipe { await refreshThumbnail(for: id, recipe: recipe) }
+        if !old.isEmpty {
+            libraryBusy = String(localized: "删除旧成片")
+            if await !PhotoLibrary.removePrints(old) { why = String(localized: "（旧的成片没有删除）") + why }
         }
-        libraryMessage = done == ids.count ? String(localized: "已导出 \(done) 张到相册") : String(localized: "已导出 \(done) 张，\(ids.count - done) 张失败")
+        libraryMessage = (done == ids.count ? String(localized: "已导出 \(done) 张到相册") : String(localized: "已导出 \(done) 张，\(ids.count - done) 张失败")) + why
         return done
     }
 
@@ -160,13 +196,20 @@ extension ViewModel {
     /// diffusion stays inside one sample's 8 × 8 block.
     func viewfinderLUT(roll: String, paper: String? = nil) async -> Data? {
         guard var look = rollRecipe(roll, paper: paper) else { return nil }
-        // A shot being developed holds the engine; the chart waits its turn.
-        while batchExporting || exporting { try? await Task.sleep(nanoseconds: 300_000_000) }
-        let key = (try? JSONEncoder().encode(look)).map { $0.base64EncodedString() } ?? roll
+        let key = exportLookKey(recipe: look, crop: nil)     // sorted: a plain encode orders `params` anew every time
         if let cached = viewfinderLUTs[key] { return cached }
+        // A shot being developed holds the engine, and so does a photo being opened: the chart waits its turn (another roll
+        // picked meanwhile ends the wait).
+        while batchExporting || exporting || editor.openingPhotoID != nil {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if Task.isCancelled { return nil }
+        }
         let film = look.filmStock
         // The engine holds one session: developing the chart would take the editor's photo away.
-        guard let engine, !exporting, editingPhotoID == nil else { return nil }
+        guard let engine, editingPhotoID == nil else { return nil }
+        // A photo opened meanwhile waits for it: developed after that photo's `open`, the chart stood in the editor in its place.
+        editor.thumbnailRenders += 1
+        defer { editor.thumbnailRenders -= 1 }
         let n = Self.viewfinderLUTSize, tiles = 5, block = 8
         let side = tiles * n * block
         var chart = [Float](repeating: 0, count: side * side * 3)
@@ -192,13 +235,13 @@ extension ViewModel {
         finish.vignette = Vignette()
         look.adjustments = nil
         var delta = look.engineDelta(filmName: filmName(for: look.filmStock), imageAspect: 1,
-                                     stamp: Date(), shootingData: "")
+                                     stamp: PhotoStamp())
         let off: [String: ParamValue] = [
             "input_color_space": .string("ProPhoto RGB"), "input_cctf_decoding": .bool(false),
             "output_color_space": .string("sRGB"), "output_cctf_encoding": .bool(true),
             "auto_exposure": .bool(false), "film_format_mm": .number(300),
             "grain_active": .bool(false), "halation_active": .bool(false), "glare_active": .bool(false),
-            "lens_blur_um": .number(0), "scene_latitude_active": .bool(false), "leak_kind": .string("off"),
+            "lens_blur_um": .number(0), "scene_latitude_active": .bool(false), "leak_kind": .string("off"), "leak_edge": .number(0),
             "diffusion_filter_active": .bool(false), "lens_aberrations_active": .bool(false),
             "overscan_active": .bool(false), "date_imprint_active": .bool(false),
         ]
@@ -206,7 +249,6 @@ extension ViewModel {
         delta[ParamDefaults.productDefaultsKey] = .bool(true)
         let openDelta = delta
         let chartFrame = DecodedFrame(pixels: FloatRGBPixels(chart), width: side, height: side)
-        let photoLoads = sourceGeneration
         do {
             let bitmap = try await engine.perform { () -> RenderedBitmap in
                 try chartFrame.pixels.withUnsafeBufferPointer { buffer in
@@ -229,10 +271,7 @@ extension ViewModel {
                       film, f[mid], f[mid + 1], f[mid + 2], f[top], f[top + 1], f[top + 2])
             }
             viewfinderLUTs[key] = cube
-            // The chart took the engine's one session. A photo that began loading while it developed
-            // (its open may have run before the chart's) gets its session back; otherwise the next
-            // photo opened makes its own.
-            if editingPhotoID != nil || sourceGeneration != photoLoads { reopenAndRender() } else { frame = nil }
+            frame = nil         // the chart took the engine's one session; the next photo opened makes its own
             return cube
         } catch {
             NSLog("SpektraLab viewfinder LUT: FAILED %@", error.localizedDescription)

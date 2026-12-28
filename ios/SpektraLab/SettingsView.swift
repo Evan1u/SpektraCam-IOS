@@ -32,6 +32,8 @@ struct SettingsView: View {
     @ObservedObject private var backup = AutoBackup.shared
     @State private var pickingBackup = false
     @State private var restoreFrom: URL?
+    /// A picked folder that already holds a backup of another library, and how many photos that has.
+    @State private var strangers: (folder: URL, count: Int)?
     @State private var restoreReady = false
     @AppStorage(DevelopCache.keepDaysKey) private var cacheDays = 14
     @AppStorage(ViewModel.negativeKeepDaysKey) private var keepDays = 7
@@ -78,6 +80,7 @@ struct SettingsView: View {
         .preferredColorScheme(.dark)
         .labSheetBackground()
         .presentationSizing(.page)
+        .libraryNote(model)
     }
 
     private func form<C: View>(@ViewBuilder _ content: () -> C) -> some View {
@@ -117,7 +120,7 @@ struct SettingsView: View {
                 ForEach(CaptureMode.all) { m in
                     VStack(alignment: .leading) {
                         Text(m.title)
-                        Text(m.detail).font(.caption).foregroundStyle(.secondary)
+                        Text(m.detail).font(.caption).foregroundStyle(Color.labDim)
                     }
                     .tag(m.id)
                 }
@@ -130,7 +133,7 @@ struct SettingsView: View {
         } header: {
             Text(String(localized: "拍摄"))
         } footer: {
-            Text(String(localized: "拍完自动冲洗：每张按装好的胶卷或配方在后台全尺寸冲洗，成片存进“照片”（格式按导出设置）；“无胶卷”不冲洗。"))
+            Text(String(localized: "拍完自动冲洗：每张按装好的胶卷或配方在后台冲好，回到底片就能看和编辑；成片要存进“照片”时再导出。“无胶卷”不冲洗，原片直接存进“照片”。"))
         }
         Section {
             Picker(String(localized: "重新打开时"), selection: $reopenTo) {
@@ -156,7 +159,7 @@ struct SettingsView: View {
         } header: {
             Text(String(localized: "底片"))
         } footer: {
-            Text(String(localized: "底片：用 Spektra Cam 相机拍的原片。导出到“照片”以后，过了保留期会自动删除，成片留在“照片”里。没导出过的照片默认一直保留，拍了 3 天以上会在照片库提醒你挑片；选了“N 天后删除”才会自动删，删除前一天照片库会提醒。"))
+            Text(String(localized: "底片：用 Spektra Cam 相机拍的原片。导出到“照片”以后，过了保留期会自动删除，成片留在“照片”里。没导出过的照片默认一直保留，放了一周以上又占到 1 GB 时，照片库会提醒你挑片；选了“N 天后删除”才会自动删，删除前一天照片库会提醒。"))
         }
     }
 
@@ -209,7 +212,7 @@ struct SettingsView: View {
             }
         }
         Section {
-            LabeledContent(String(localized: "储存空间"), value: storage)
+            LabeledContent(String(localized: "总共占用"), value: storage)
             // 冲洗缓存: what makes viewing and editing fast; it can always be made again.
             LabeledContent(String(localized: "冲洗缓存"), value: ExportSheet.format(bytes: cacheBytes))
             Picker(String(localized: "缓存保留"), selection: $cacheDays) {
@@ -243,6 +246,22 @@ struct SettingsView: View {
         }
     }
 
+    /// What a picked folder with another library's backup in it asks, beside the button.
+    private func askingStrangers(_ button: some View) -> some View {
+        button
+        .confirmationDialog(String(localized: "这个文件夹里已经有一份备份（\(strangers?.count ?? 0) 张照片）"),
+                            isPresented: Binding(get: { strangers != nil }, set: { if !$0 { strangers = nil } }), titleVisibility: .visible) {
+            Button(String(localized: "恢复这份备份")) {
+                if let url = strangers?.folder { Task { await restore(url, thenBackUpThere: true) } }
+            }
+            Button(String(localized: "删掉它，备份现在的底片库"), role: .destructive) {
+                if let url = strangers?.folder { backUp(to: url, replacing: true) }
+            }
+        } message: {
+            Text(String(localized: "它不是现在这个底片库的，多半是重装 App 之前留下的。想找回那些照片和配方，先恢复它：现在的底片库会被它替换掉，之后继续自动备份到这里。"))
+        }
+    }
+
     @ViewBuilder private var backupPage: some View {
         // 自动备份 / 从备份恢复 (`Model/LibraryBackup.swift`).
         Section {
@@ -256,15 +275,23 @@ struct SettingsView: View {
                     Text(String(localized: "上次失败：\(error)")).font(.caption).foregroundStyle(Color.labRed)
                 }
                 Button(String(localized: "立即备份")) { backup.run(force: true) }.disabled(backup.running)
-                Button(String(localized: "换一个文件夹…")) { pickingFolder = true }
+                askingStrangers(Button(String(localized: "换一个文件夹…")) { pickingFolder = true })
                 Button(String(localized: "关闭自动备份"), role: .destructive) { LibraryBackup.forgetFolder(); backupFolder = nil }
             } else {
-                Button(String(localized: "开启自动备份…")) { pickingFolder = true }
+                askingStrangers(Button(String(localized: "开启自动备份…")) { pickingFolder = true })
             }
             LabeledContent(String(localized: "底片库大小"), value: backupSize)
             Button(String(localized: "从备份恢复…")) { pickingBackup = true }
                 .disabled(backingUp != nil || backup.running)
-            if let backingUp { Text(backingUp).font(.caption).foregroundStyle(.secondary) }
+                .confirmationDialog(String(localized: "用这个备份替换现在的底片库？"), isPresented: Binding(get: { restoreFrom != nil }, set: { if !$0 { restoreFrom = nil } }),
+                                    titleVisibility: .visible) {
+                    Button(String(localized: "恢复"), role: .destructive) {
+                        if let url = restoreFrom { Task { await restore(url) } }
+                    }
+                } message: {
+                    Text(String(localized: "选的是备份文件夹（“Spektra Cam Library”或它所在的文件夹）。现在的底片库会被备份里的替换掉，设置也会恢复成备份时的样子。恢复会在重新打开 App 时完成。"))
+                }
+            if let backingUp { Text(backingUp).font(.caption).foregroundStyle(Color.labDim) }
         } header: {
             Text(String(localized: "备份"))
         } footer: {
@@ -272,12 +299,11 @@ struct SettingsView: View {
         }
         .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
             guard case .success(let url) = result else { return }
-            do {
-                try LibraryBackup.setFolder(url)
-                backupFolder = LibraryBackup.folderTitle
-                backup.run(force: true)
-            } catch {
-                model.libraryMessage = String(localized: "备份失败：\(error.localizedDescription)")
+            Task {
+                do {
+                    let count = try await Task.detached { try LibraryBackup.strangers(in: url) }.value
+                    if count > 0 { strangers = (url, count) } else { backUp(to: url) }
+                } catch { model.libraryMessage = String(localized: "备份失败：\(error.localizedDescription)") }
             }
         }
         .background {
@@ -285,14 +311,6 @@ struct SettingsView: View {
             Color.clear.fileImporter(isPresented: $pickingBackup, allowedContentTypes: [.folder]) { result in
                 if case .success(let url) = result { restoreFrom = url }
             }
-        }
-        .confirmationDialog(String(localized: "用这个备份替换现在的底片库？"), isPresented: Binding(get: { restoreFrom != nil }, set: { if !$0 { restoreFrom = nil } }),
-                            titleVisibility: .visible) {
-            Button(String(localized: "恢复"), role: .destructive) {
-                if let url = restoreFrom { Task { await restore(url) } }
-            }
-        } message: {
-            Text(String(localized: "选的是备份文件夹（“Spektra Cam Library”或它所在的文件夹）。现在的底片库会被备份里的替换掉，设置也会恢复成备份时的样子。恢复会在重新打开 App 时完成。"))
         }
         .alert(String(localized: "恢复准备好了"), isPresented: $restoreReady) {
             Button(String(localized: "现在重新打开")) { exit(0) }
@@ -322,33 +340,50 @@ struct SettingsView: View {
                     Text(String(localized: "检查更新"))
                     Spacer()
                     if updates.checking { ProgressView() } else if let s = updates.status {
-                        Text(s).foregroundStyle(.secondary)
+                        Text(s).foregroundStyle(Color.labDim)
                     }
                 }
             }
             Text(String(localized: "基于 SpektraLab 引擎（JamesQiu2005/SpektraLab），GPL-3。胶片和相纸特性文件来自 Andrea Volpato 的 spektrafilm（CC BY-SA 4.0）。"))
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.labDim)
         }
     }
 
     private func refreshStorage() {
-        let bytes = model.libraryBytes()
-        cacheBytes = DevelopCache.bytes(in: model.libraryRootURL)
-        storage = String(format: String(localized: "%@ · %d 张"), ExportSheet.format(bytes: bytes), model.library.count)
         let negatives = model.expendableNegatives(olderThanDays: nil)
         cleanable = (negatives.count, model.negativeBytes(negatives))
+        let root = model.libraryRootURL
         Task {
-            let size = await Task.detached(priority: .utility) { LibraryBackup.size() }.value
-            backupSize = ExportSheet.format(bytes: size)
+            let (kept, cache) = await Task.detached { (LibraryBackup.size(), DevelopCache.bytes(in: root)) }.value
+            cacheBytes = cache
+            storage = String(format: String(localized: "%@ · %d 张"), ExportSheet.format(bytes: kept + cache), model.library.count)
+            backupSize = ExportSheet.format(bytes: kept)
         }
     }
 
-    private func restore(_ url: URL) async {
+    /// Turns the automatic backup on, into `folder`.
+    private func backUp(to folder: URL, replacing: Bool = false) {
+        do {
+            if replacing { try LibraryBackup.removeBackup(in: folder) }
+            try LibraryBackup.setFolder(folder)
+            backupFolder = LibraryBackup.folderTitle
+            backup.run(force: true)
+        } catch {
+            model.libraryMessage = String(localized: "备份失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func restore(_ url: URL, thenBackUpThere: Bool = false) async {
         restoreFrom = nil
         backingUp = String(localized: "正在读取备份…")
         do {
-            try await Task.detached(priority: .userInitiated) { try LibraryBackup.prepareRestore(from: url) }.value
+            try await Task.detached(priority: .userInitiated) {
+                try LibraryBackup.prepareRestore(from: url) { done, all in
+                    Task { @MainActor in if backingUp != nil { backingUp = String(localized: "正在读取备份 \(done)/\(all)…") } }
+                }
+            }.value
+            if thenBackUpThere { try? LibraryBackup.setFolder(url); backupFolder = LibraryBackup.folderTitle }
             backingUp = nil
             restoreReady = true
         } catch {
@@ -381,11 +416,7 @@ struct PhotoAccessRow: View {
             }
         if status == .limited {
             Button(String(localized: "选择更多可访问的照片…")) {
-                guard let root = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow })
-                    .first?.rootViewController else { return }
-                var top = root
-                while let next = top.presentedViewController { top = next }
-                PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: top)
+                if let top = ShareController.top { PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: top) }
             }
         }
         if status == .notDetermined {
@@ -472,7 +503,7 @@ struct NewPhotoLookPage: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).foregroundStyle(Color.labCream)
-                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                    if let detail { Text(detail).font(.caption).foregroundStyle(Color.labCream.opacity(0.5)) }
                 }
                 Spacer()
                 if on { Image(systemName: "checkmark").foregroundStyle(Color.labRed) }

@@ -7,7 +7,7 @@ import Accelerate
 import Foundation
 
 enum FrameCache {
-    private static let magic: UInt32 = 0x31465053      // "SPF1"
+    private static let magic: UInt32 = 0x32465053      // "SPF2" ("SPF1": the last row could be dark, `CIImage.noLonger`)
 
     static func read(_ url: URL, edge: Int) -> DecodedFrame? {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count > 16 else { return nil }
@@ -26,6 +26,12 @@ enum FrameCache {
             }
         }
         return DecodedFrame(pixels: FloatRGBPixels(floats), width: w, height: h)
+    }
+
+    /// A frame `read` would take is kept there.
+    static func has(_ url: URL, edge: Int) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: url), let head = try? file.read(upToCount: 16), head.count == 16 else { return false }
+        return head.withUnsafeBytes { $0.load(as: UInt32.self) == magic && Int($0.load(fromByteOffset: 12, as: UInt32.self)) == edge }
     }
 
     static func write(_ frame: DecodedFrame, edge: Int, to url: URL) {
@@ -84,5 +90,27 @@ enum DevelopCache {
             if (try? FileManager.default.removeItem(at: f.url)) != nil { freed += f.bytes }
         }
         return freed
+    }
+
+    /// Once: large develops made short — a crop's before 2026-12-25, everyone's before 2026-11-17 — go, to be made again longer.
+    static func dropShort(in root: URL) {
+        let done = "SpektraLab.largeDevelopsFull"
+        guard !UserDefaults.standard.bool(forKey: done) else { return }
+        for f in files(in: root) where f.url.lastPathComponent.hasSuffix("-large.jpg") {
+            guard let data = try? Data(contentsOf: f.url, options: .mappedIfSafe), let size = ExportWriter.pixelSize(of: data),
+                  max(size.width, size.height) < 3064 else { continue }
+            try? FileManager.default.removeItem(at: f.url)
+        }
+        UserDefaults.standard.set(true, forKey: done)
+    }
+
+    /// Temporary files over a day old: a print whose share sheet was up when the app was killed (a 48 MP TIFF: 340 MB).
+    static func clearTemporary() {
+        let files = FileManager.default, yesterday = Date(timeIntervalSinceNow: -86_400)
+        let all = try? files.contentsOfDirectory(at: files.temporaryDirectory, includingPropertiesForKeys: [.contentModificationDateKey])
+        for url in all ?? [] {
+            guard let made = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, made < yesterday else { continue }
+            try? files.removeItem(at: url)
+        }
     }
 }

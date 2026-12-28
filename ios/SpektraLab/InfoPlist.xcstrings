@@ -38,13 +38,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "With the source set to “System Library”, Spektra Cam reads the originals in your library to develop them, without changing them."
+            "value": "Photos you add stay in your library: Spektra Cam reads the originals there to develop them, without changing them. It is also how it finds a print you choose to replace or delete."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "来源设为“系统相册”时，Spektra Cam 直接读取相册里的原图来冲洗，不会改动它们。"
+            "value": "从相册添加的照片只关联、不复制：Spektra Cam 读取相册里的原图来冲洗，不会改动它们。你选择替换或删除成片时，也要靠它找到旧的那张。"
           }
         }
       }

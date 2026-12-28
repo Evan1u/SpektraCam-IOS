@@ -56,12 +56,13 @@ struct FinishPanel: View {
                                 if !isNeutral(t) { Circle().fill(Color.labRed).frame(width: 4, height: 4) }
                             }
                             .font(.system(.caption2, weight: tool == t ? .semibold : .medium))
-                            .foregroundStyle(tool == t ? Color.labCream : Color.secondary)
+                            .foregroundStyle(tool == t ? Color.labCream : Color.labDim)
                             .padding(.horizontal, 9)
                             .frame(height: 26)
                             .background(tool == t ? Color.white.opacity(0.1) : Color.clear, in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(tool == t ? .isSelected : [])
                     }
                 }
             }
@@ -138,6 +139,7 @@ struct FinishPanel: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(h.title)
+                    .accessibilityAddTraits(hue == h ? .isSelected : [])
                 }
             }
             FinishSlider(title: String(localized: "\(hue.title) · 色相"), value: bind(\.hsl[hue].hue), range: HSLSet.range)
@@ -154,12 +156,14 @@ struct FinishPanel: View {
                     Button { channel = c } label: {
                         Text(c.tab)
                             .font(.system(.caption2, weight: channel == c ? .semibold : .medium))
-                            .foregroundStyle(channel == c ? Color.labCream : Color.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.6)
+                            .foregroundStyle(channel == c ? Color.labCream : Color.labDim)
                             .frame(width: 44, height: 26)
                             .background(channel == c ? Color.white.opacity(0.1) : Color.clear,
                                         in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(channel == c ? .isSelected : [])
                 }
                 Spacer(minLength: 0)
             }
@@ -175,7 +179,7 @@ struct FinishPanel: View {
         // Scrolls: taller than the deck's panel, it was centred and ran up under the tool row.
         return ScrollView { VStack(spacing: 7) {
             Picker(String(localized: "输出"), selection: $output) {
-                ForEach(ChannelMixer.Channel.allCases) { Text(String(localized: "输出") + $0.title).tag($0) }
+                ForEach(ChannelMixer.Channel.allCases) { Text(String(localized: "输出\($0.title)")).tag($0) }
             }
             .pickerStyle(.segmented)
             ForEach(ChannelMixer.Channel.allCases) { input in
@@ -186,7 +190,7 @@ struct FinishPanel: View {
             }
             // Not a black-and-white tool here: it runs on the finished print, already grey on a silver paper.
             Text(String(localized: "例：输出红里多取一些绿，绿色的地方会偏红。在成片上调，黑白相纸的成片已经是灰的，调它没有作用。双击名字回到 0。"))
-                .font(.caption2).foregroundStyle(.secondary)
+                .font(.caption2).foregroundStyle(Color.labDim)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.top, 4) }
@@ -201,15 +205,27 @@ struct FinishPanel: View {
                         ColourWheel(zone: bind(\.colorBalance[z]), selected: z == zone) { zone = z }
                             .frame(width: 70, height: 70)
                         Text(z.title).font(.caption2)
-                            .foregroundStyle(z == zone ? Color.labCream : Color.secondary)
+                            .foregroundStyle(z == zone ? Color.labCream : Color.labDim)
                     }
                     .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(z == zone ? .isSelected : [])
                 }
             }
             FinishSlider(title: String(localized: "\(zone.title) · 明度"), value: bind(\.colorBalance[zone].luminance), range: -1...1, rest: 0,
                          text: { Fmt.signed($0 * 100, decimals: 0) })
-            Text(String(localized: "拖动色轮里的点调色相和强度，双击色轮复位。"))
-                .font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Text(String(localized: "拖动色轮里的点调色相和强度，双击色轮复位。"))
+                    .font(.caption2).foregroundStyle(Color.labDim)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                // The colours change places, each zone's 明度 stays.
+                Button(String(localized: "阴影 ⇄ 高光")) { bind(\.colorBalance).wrappedValue.swapTints() }
+                    .buttonStyle(.bordered).tint(Color.labRed).font(.footnote)
+                    .lineLimit(1).fixedSize()
+                    .disabled(!model.adjustments.colorBalance.canSwapTints)
+                    .accessibilityLabel(String(localized: "互换阴影和高光的颜色"))
+            }
             Spacer(minLength: 0)
         }
     }
@@ -291,7 +307,7 @@ struct FinishSlider: View {
                 Spacer()
                 Text(text(value))
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(value == rest ? Color.secondary : Color.labCream)
+                    .foregroundStyle(value == rest ? Color.labDim : Color.labCream)
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { value = rest }

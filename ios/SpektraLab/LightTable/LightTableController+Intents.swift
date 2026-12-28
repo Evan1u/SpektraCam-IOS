@@ -43,8 +43,8 @@ extension LightTableController {
             selected = id
         }
         // One sentence for a reader, however many were laid down (design/lighttable, VoiceOver).
-        if placed == 1, let id = selected, let it = model.item(id) { say(L("\(caption(id)) is on the table, \(sizeText(it)).")) }
-        else if placed > 1 { say(L("Laid down \(placed)")) }
+        if placed == 1, let id = selected, let it = model.item(id) { say(String(localized: "\(caption(id)) 放上台了，\(sizeText(it))")) }
+        else if placed > 1 { say(String(localized: "放上了 \(placed) 张")) }
         rebuildDrawn()
         store.save(model)
         changed(textures: true)
@@ -60,7 +60,7 @@ extension LightTableController {
         shown[id]?.held = false
         if selected == id { selected = nil }
         letsGo?([id])
-        say(L("\(caption(id)) is off the table."))
+        say(String(localized: "拿走了 · ") + caption(id))
         rebuildDrawn()
         store.save(model)
         changed(textures: true)
@@ -93,7 +93,7 @@ extension LightTableController {
     func turnQuarter(_ id: UUID, dir: Int = -1) {
         guard model.item(id)?.on == true else { return }
         model.turnQuarter(id, dir: dir)
-        if let it = model.item(id) { say(L("\(caption(id)), at \(LightTable.degrees(it.rot)).")) }
+        sayTurn(id)
         rebuildDrawn()
         store.save(model)
         changed(textures: true)
@@ -123,7 +123,7 @@ extension LightTableController {
         }
         selected = nil
         letsGo?(Set(model.items.map(\.id)))
-        say(L("Taken all off, \(n)"))
+        say(String(localized: "\(String(localized: "全部拿走")) · \(n) 张"))
         rebuildDrawn()
         store.save(model)
         changed(textures: true)
@@ -134,7 +134,7 @@ extension LightTableController {
     func tidyUp(_ ids: [UUID]) {
         guard !model.order.isEmpty else { return }
         model.tidy(ids)
-        say(L("Tidied up"))
+        say(String(localized: "排整齐"))
         rebuildDrawn()
         store.save(model)
         changed(textures: true)
@@ -146,7 +146,7 @@ extension LightTableController {
     func scatter() {
         guard !model.order.isEmpty else { return }
         model.scatter(seed: UInt64.random(in: .min ... .max))
-        say(L("Scattered"))
+        say(String(localized: "打乱"))
         rearranged()
     }
 
@@ -155,7 +155,7 @@ extension LightTableController {
     func random() {
         guard !model.order.isEmpty else { return }
         model.random(seed: UInt64.random(in: .min ... .max))
-        say(L("Laid at random"))
+        say(String(localized: "随机摆放"))
         rearranged()
     }
 
@@ -178,7 +178,7 @@ extension LightTableController {
         let from = drawnHalf ?? model.half
         model.relayout(paper: paper, portrait: portrait)
         beginGlide(from: from)
-        say(paper.name + ", " + (portrait ? L("Portrait") : L("Landscape")))
+        say(paper.name + (portrait ? String(localized: " · 竖向") : String(localized: " · 横向")))
         store.save(model)
         changed(textures: true)
         return true
@@ -281,7 +281,7 @@ extension LightTableController {
         }
         if let s = selected, !model.order.contains(s) { selected = nil }
         if from != model.half { beginGlide(from: from) }
-        say(L("Put back"))
+        say(String(localized: "已撤销"))
         rebuildDrawn()
         store.save(model)
         changed(textures: true)

@@ -19,7 +19,7 @@ extension ViewModel {
     struct ReimportOffer: Identifiable { let id = UUID(); let urls: [URL]; let count: Int }
 
     var editingPhoto: LibraryPhoto? {
-        guard let id = editingPhotoID else { return nil }
+        guard let id = editor.openingPhotoID ?? editingPhotoID else { return nil }
         return library.first { $0.id == id }
     }
 
@@ -32,12 +32,21 @@ extension ViewModel {
     /// The editor's name for the look: "无胶片" or the film.
     var currentLookName: String { recipe.noFilm == true ? String(localized: "无胶片") : currentFilmName }
 
-    var currentFilmName: String {
-        films.first { $0.id == filmStock }?.name ?? filmStock
+    var currentFilmName: String { filmName(for: filmStock) }
+
+    var currentPaperName: String { paperName(of: recipe) }
+
+    /// The look is on its paper: not a slide or a negative scanned, nor a digital intermediate.
+    func isPrinted(_ look: PhotoRecipe) -> Bool {
+        !catalog.isSlide(look.filmStock) && !look.isOn(.scanFilm) && !look.isOn(.digitalIntermediate)
     }
 
-    var currentPaperName: String {
-        papers.first { $0.id == printStock }?.name ?? printStock
+    /// What a look is printed on, in words.
+    func paperName(of look: PhotoRecipe) -> String {
+        if catalog.isSlide(look.filmStock) { return String(localized: "扫描（反转片）") }
+        if look.isOn(.scanFilm) { return String(localized: "扫描底片") }
+        if look.isOn(.digitalIntermediate) { return String(localized: "数字中间片") }
+        return filmName(for: look.printStock)
     }
 
     /// Where a 局部 layer acts on the open picture, as a red overlay, worked out off the main thread (its found and
@@ -48,10 +57,10 @@ extension ViewModel {
     }
 
     /// The photo in the editor is a half-frame pair (its 片幅 row offers 半格双拼).
-    var editingIsPair: Bool { editingPhotoID.flatMap { id in library.first { $0.id == id } }?.pair != nil }
+    var editingIsPair: Bool { editingPhoto?.pair != nil }
 
     var selectedGate: FilmGate {
-        FilmGateCatalog.resolve(selection: overscanFormat, imageAspect: naturalAspect)
+        FilmGateCatalog.resolve(selection: overscanFormat, imageAspect: naturalAspect, pair: editingIsPair)
     }
 
     /// The crop shape handed to the engine. The engine reads the strip's
@@ -67,42 +76,62 @@ extension ViewModel {
             : selectedGate.title
     }
 
-    var filmEdgeDisplayName: String {
-        guard filmBorderEnabled else { return String(localized: "关闭") }
-        return stripOrientation == .automatic
-            ? gateDisplayName
-            : "\(gateDisplayName) · \(stripOrientation.title)"
-    }
-
     var stripOrientationAvailable: Bool { !selectedGate.isSquare }
 
-    var dateBackAvailable: Bool { selectedGate.supportsDateBack }
+    /// A 35 mm back prints on the bare picture whatever its shape; on the film, only where the gate's cameras had one.
+    var dateBackAvailable: Bool { !filmBorderEnabled || selectedGate.supportsDateBack }
 
-    var dateStampText: String {
-        let parts = Calendar(identifier: .gregorian).dateComponents(
-            [.year, .month, .day], from: dateStampDate)
-        return String(format: "'%02d %02d %02d",
-                      (parts.year ?? 2000) % 100,
-                      parts.month ?? 1,
-                      parts.day ?? 1)
+    /// The date and data line on the film: written by hand, else the photograph's own.
+    var dateStampDate: Date { recipe.dateStamp ?? editor.stamp.day }
+    var shootingDataText: String { recipe.shootingData ?? editor.stamp.data }
+
+    var dateStampText: String { PhotoStamp.text(dateStampDate, dateBackOrder) }
+
+    /// What the date back prints of a photo itself: the day it was taken, a pair's second picture its own, and its
+    /// exposure from the file's header.
+    func stamp(of photo: LibraryPhoto, data: Data) async -> PhotoStamp {
+        let second = photo.pair.flatMap { pair in (library + trash.map(\.photo)).first { $0.id == pair.right } }
+        return PhotoStamp(day: photo.takenAt, secondDay: second?.takenAt,
+                          data: await Task.detached(priority: .userInitiated) { Self.captureInfo(data).line }.value)
     }
 
-    /// A rebate date needs the film edge around the gate. Without it the
-    /// engine prints the date in the picture instead.
-    var effectiveDateBackPlacement: DateBackPlacement {
-        filmBorderEnabled ? dateBackPlacement : .frame
+    /// A failure as the page says it. The engine's and the decoders' own words, English, go to the log and 诊断信息.
+    func words(_ error: Error) -> String {
+        let own = error.localizedDescription
+        switch error {
+        case is EngineError, is DecodeError, is Layer2Renderer.Failure: break
+        default: return own         // the system's, or already in the user's language
+        }
+        lastError = own
+        NSLog("SpektraLab error: %@", own)
+        if own.localizedCaseInsensitiveContains("memory") { return String(localized: "内存不够，关掉别的 App 再试一次") }
+        switch error {
+        case DecodeError.emptyImage: return String(localized: "文件是空的")
+        case DecodeError.tooLarge: return String(localized: "照片太大，这台设备读不了")
+        case is DecodeError: return String(localized: "这张照片读不出来")
+        case EngineError.noDevice: return String(localized: "这台设备没有可用的 Metal 设备")
+        case EngineError.noResources: return String(localized: "引擎文件不完整，重新安装 App 试试")
+        case EngineError.failed(let status, _): return String(localized: "引擎出错了（\(Int(status))），详情在诊断信息里")
+        default: return String(localized: "后期处理出错了，详情在诊断信息里")
+        }
     }
 
     /// Enough state to diagnose an engine failure without a debugger.
     var diagnostics: String {
         let root = engine?.resources.path ?? SpektraEngine.defaultResources().path
+        var system = utsname()
+        uname(&system)
+        let phone = withUnsafeBytes(of: system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         return [
+            "app: \(UpdateCheck.current) (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?")) · iOS \(UIDevice.current.systemVersion) · \(phone)",
+            "last crash: \(CrashLog.last ?? "none")",
             "state: \(state)",
             "profiles: \(catalog.films.count) films / \(catalog.slides.count) slides / \(catalog.papers.count) papers",
             "resources: \(root)",
             "engine: \(engine == nil ? "not started" : "ready")",
             "film edge: \(filmBorderEnabled ? "on" : "off") · \(gateDisplayName) · \(stripOrientation.detail) · crop \(String(format: "%.4f", filmCropAspect))",
-            "status: \(statusText)"
+            "status: \(statusText)",
+            "last error: \(lastError ?? "none")"
         ].joined(separator: "\n")
     }
 
@@ -127,11 +156,11 @@ extension ViewModel {
         let canLink = await PhotoAssets.authorize()
         libraryBusy = String(localized: "正在导入 0/\(items.count)")
         var imported = 0
-        var failed = 0
+        var failures: [String] = []
         for (index, item) in items.enumerated() {
             libraryBusy = String(localized: "正在导入 \(index + 1)/\(items.count)")
             if canLink, let id = item.itemIdentifier, PhotoAssets.asset(id) != nil {
-                if await linkAsset(id) != nil { imported += 1 } else { failed += 1 }
+                if await linkAsset(id) != nil { imported += 1 }
                 continue
             }
             do {
@@ -144,14 +173,21 @@ extension ViewModel {
                 try await addPhoto(data: data, name: name, typeHint: hint)
                 imported += 1
             } catch {
-                failed += 1
+                let name = String(format: String(localized: "照片 %02d"), index + 1)
+                failures.append(String(localized: "\(name)：\(Self.importFailureReason(error))"))
             }
             await Task.yield()
         }
+        await finishImport(imported, failures: failures)
+    }
+
+    /// The new photos' pictures, then how it went.
+    private func finishImport(_ imported: Int, skipped: Int = 0, failures: [String]) async {
         await developImportThumbnails()
-        libraryMessage = failed == 0
-            ? String(localized: "已导入 \(imported) 张照片")
-            : String(localized: "已导入 \(imported) 张，\(failed) 张无法读取")
+        var parts = [String(localized: "已导入 \(imported) 张")]
+        if skipped > 0 { parts.append(String(localized: "\(skipped) 张导入过，已跳过")) }
+        let summary = parts.joined(separator: String(localized: "，"))
+        if failures.isEmpty { libraryMessage = summary } else { importFailures = ImportFailures(summary: summary, lines: failures) }
     }
 
     /// Import one or more files, including the RAW containers Photos may only
@@ -211,29 +247,23 @@ extension ViewModel {
                                    typeHint: hint, importedFrom: identity(url))
                 imported += 1
             } catch {
-                failures.append("\(url.lastPathComponent)：\(Self.importFailureReason(error, url: url))")
+                failures.append(String(localized: "\(url.lastPathComponent)：\(Self.importFailureReason(error, url: url))"))
             }
             await Task.yield()
         }
-        await developImportThumbnails()
-        var parts = [String(localized: "已导入 \(imported) 张")]
-        if skipped > 0 { parts.append(String(localized: "\(skipped) 张导入过，已跳过")) }
-        if !failures.isEmpty {
-            importFailures = ImportFailures(summary: parts.joined(separator: "，"), lines: failures)
-        } else {
-            libraryMessage = parts.joined(separator: "，")
-        }
+        await finishImport(imported, skipped: skipped, failures: failures)
     }
 
     struct ImportFailures: Identifiable { let id = UUID(); let summary: String; let lines: [String] }
 
     /// Why a file did not import, in a few words.
-    static func importFailureReason(_ error: Error, url: URL) -> String {
-        switch url.pathExtension.lowercased() {
+    static func importFailureReason(_ error: Error, url: URL? = nil) -> String {
+        switch url?.pathExtension.lowercased() {
         case "x3f": return String(localized: "Sigma Foveon RAW 暂不支持")
         case "gpr": return String(localized: "GoPro GPR RAW 暂不支持")
         default: break
         }
+        if (error as? CocoaError)?.code == .fileWriteOutOfSpace { return String(localized: "手机空间不够") }
         let text = error.localizedDescription
         if text.contains("Unsupported") { return String(localized: "这种 RAW 格式读不了") }
         if text.contains(String(localized: "文件为空")) { return String(localized: "文件是空的") }
@@ -258,26 +288,22 @@ extension ViewModel {
         let fileName = "\(id.uuidString).\(ext)"
         let originalURL = root.appendingPathComponent(fileName)
         try data.write(to: originalURL, options: .atomic)
+        var kept = false
+        defer { if !kept { try? FileManager.default.removeItem(at: originalURL) } }     // refused below: not left behind
 
         let made = LibraryThumbnail.from(data: data)
         NSLog("SpektraLab import: ImageIO thumbnail %@", made == nil ? "none" : "ok")
-        let thumbnail = made?.0 ?? LibraryThumbnail.placeholder()
-        var width = made?.1 ?? thumbnail.cgImage?.width ?? 0
-        var height = made?.2 ?? thumbnail.cgImage?.height ?? 0
+        let thumbnail = made ?? LibraryThumbnail.placeholder
+        var size = ExportWriter.pixelSize(of: data)
         var aspect = Double(thumbnail.size.width / max(thumbnail.size.height, 1))
         // A RAW ImageIO cannot read (LibRaw's formats): its shape from LibRaw, its thumbnail developed afterwards.
-        // ImageIO's thumbnail of a RAW can be the file's own tiny preview (Mamiya MEF 192×144) or a black one
-        // (Kodak DCR): those are developed after the import too.
+        // So are the poor ones ImageIO makes of some RAWs (`isPoor`).
         // A picture ImageIO cannot read at all (a damaged JPEG, a file that only looks like one): nothing else reads it
         // either, so it is refused rather than kept as a grey tile that never opens. RAWs are tried by LibRaw below.
         if made == nil, typeHint?.conforms(to: .rawImage) != true {
-            try? FileManager.default.removeItem(at: originalURL)
             throw DecodeError.unreadable(String(localized: "无法读取"))
         }
-        let poorThumbnail = made.map { t in
-            max(t.0.size.width, t.0.size.height) < 600 || t.0.cgImage.map { ImageDecoder.isBlack(CIImage(cgImage: $0)) } == true
-        } ?? true
-        let needsDevelopedThumbnail = poorThumbnail && typeHint?.conforms(to: .rawImage) == true
+        let needsDevelopedThumbnail = LibraryThumbnail.isPoor(made) && typeHint?.conforms(to: .rawImage) == true
         if needsDevelopedThumbnail {
             // Nothing here reads it either: refuse it rather than keep a photo that never opens.
             let frame: DecodedFrame
@@ -286,31 +312,33 @@ extension ViewModel {
                     try ImageDecoder.decode(data: data, maxLongEdge: 1200, typeHint: typeHint)
                 }).value
             } catch {
-                try? FileManager.default.removeItem(at: originalURL)
                 NSLog("SpektraLab import: refused %@ — %@", name, error.localizedDescription)
                 throw error
             }
-            width = frame.width; height = frame.height
+            size = size ?? (frame.width, frame.height)
             aspect = Double(frame.width) / Double(max(frame.height, 1))
         }
-        try LibraryThumbnail.saveJPEG(thumbnail, to: thumbnailURL(for: id))
+        let shown = try LibraryThumbnail.saveJPEG(thumbnail, to: thumbnailURL(for: id))
 
         let photo = LibraryPhoto(id: id,
                                  name: name,
                                  fileName: fileName,
                                  typeIdentifier: typeHint?.identifier,
-                                 pixelWidth: width,
-                                 pixelHeight: height,
+                                 pixelWidth: size?.width ?? Int(thumbnail.size.width),
+                                 pixelHeight: size?.height ?? Int(thumbnail.size.height),
                                  sourceAspect: aspect,
                                  createdAt: Date(),
                                  recipe: newPhotoRecipe,
                                  frameNumber: CameraBody.takeFrame(),
+                                 capturedAt: Self.exifDate(originalURL),
                                  importedFrom: importedFrom,
                                  isEdited: false,
-                                 thumbnail: thumbnail)
+                                 thumbnail: shown)
         library.insert(photo, at: 0)
+        kept = true
         saveLibraryManifest()
-        if needsDevelopedThumbnail { thumbnailsToDevelop.append(id) }
+        // 设置 › 新照片 may give it a film: the file's own thumbnail is not that.
+        if photo.recipe.noFilm != true { queueDevelop(id) } else if needsDevelopedThumbnail { thumbnailsToDevelop.append(id) }
         return id
     }
 
@@ -334,7 +362,7 @@ extension ViewModel {
     func warmPreviewFrame(_ id: UUID) async {
         guard let photo = library.first(where: { $0.id == id }) else { return }
         let cache = previewFrameURL(for: id)
-        guard !FileManager.default.fileExists(atPath: cache.path),
+        guard !FrameCache.has(cache, edge: ImageDecoder.previewLongEdge),
               let data = try? await originalData(for: photo) else { return }
         let hint = photo.typeIdentifier.flatMap(UTType.init)
         let t0 = CACurrentMediaTime()
@@ -345,24 +373,34 @@ extension ViewModel {
     func loadPhoto(data: Data, typeHint: UTType?, name: String, cacheID: UUID? = nil) async throws {
         sourceGeneration &+= 1
         effectReloadNeeded = false
+        dropDetail()
         originalData = data
         originalTexture = nil
+        showingOriginal = false
         originalTypeHint = typeHint
         // Off the main thread: decoding a 48 MP original here froze the page (the viewer's 编辑 spinner came late).
         let crop = self.crop, gains = recipe.sceneBalance, repairs = recipe.repairs
         let t0 = CACurrentMediaTime()
         let cache = cacheID.map(previewFrameURL)
-        let decoded = try await Task.detached(priority: .userInitiated) {
-            try Self.previewFrame(data: data, typeHint: typeHint, cache: cache).healed(repairs).applying(crop).balanced(gains)
+        let (decoded, photograph) = try await Task.detached(priority: .userInitiated) {
+            let whole = try Self.previewFrame(data: data, typeHint: typeHint, cache: cache)
+            return (whole.healed(repairs).applying(crop).balanced(gains), ExportWriter.photographSize(of: data, decoded: whole))
         }.value
+        editor.photograph = photograph
         NSLog("SpektraLab timing: decode %dx%d in %.0f ms", decoded.width, decoded.height, (CACurrentMediaTime() - t0) * 1000)
+        try await loadFrame(framed(decoded))
+        statusText = String(localized: "已载入 \(name) · \(decoded.width)×\(decoded.height) · \(String(format: "%.1f", decoded.megapixels)) MP")
+    }
+
+    /// The preview's decode as the film takes it: cut to the gate, the film's own marks and local exposure on it.
+    func framed(_ decoded: DecodedFrame) async -> DecodedFrame {
         naturalAspect = CGFloat(decoded.width) / CGFloat(max(decoded.height, 1))
         recipe = normalized(recipe)
-        let framed = (filmBorderEnabled
-            ? decoded.centerCropped(toTargetAspect: filmCropAspect)
-            : decoded).burned(Watermark.film(watermarkShelf.resolved(recipe.watermarks))).exposedLocally(recipe.filmLocals)
-        try await loadFrame(framed)
-        statusText = String(localized: "已载入 \(name) · \(decoded.width)×\(decoded.height) · \(String(format: "%.1f", decoded.megapixels)) MP")
+        let gate = filmBorderEnabled ? filmCropAspect : nil, locals = recipe.filmLocals
+        let marks = Watermark.film(watermarkShelf.resolved(recipe.watermarks))
+        return await Task.detached(priority: .userInitiated) {
+            (gate.map { decoded.centerCropped(toTargetAspect: $0) } ?? decoded).burned(marks).exposedLocally(locals)
+        }.value
     }
 
     /// The look currently on the canvas, ready to be stored on a photo or
@@ -377,13 +415,13 @@ extension ViewModel {
         var delta = currentRecipe.engineDelta(filmName: currentFilmName,
                                   frameNumber: editingPhoto?.frameNumber ?? 12,
                                   imageAspect: naturalAspect,
-                                  stamp: dateStampDate,
-                                  shootingData: shootingDataText,
+                                  pair: editingIsPair,
+                                  stamp: editor.stamp,
                                   cameraEV: editingPhoto?.cameraEV)
         // The live tier at the preview size the photo was decoded at (Settings › 预览尺寸).
         delta["preview_long_edge"] = .number(Double(ImageDecoder.previewLongEdge))
         // A slide with HDR on develops stretched, with one grain seed for both renditions (`HDRSlide`).
-        for (k, v) in HDRSlide.sdrWire(on: isSlideHDR, seed: editingPhotoID?.hashValue ?? 1) { delta[k] = v }
+        for (k, v) in HDRSlide.sdrWire(on: isSlideHDR, seed: editingPhoto?.id.hashValue ?? 1) { delta[k] = v }
         return delta
     }
 

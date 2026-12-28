@@ -45,7 +45,7 @@ extension ViewModel {
     }
 
     func setDateBackEnabled(_ enabled: Bool) {
-        guard !enabled || selectedGate.supportsDateBack else { return }
+        guard !enabled || dateBackAvailable else { return }
         edit { $0.dateBackEnabled = enabled }
     }
 
@@ -55,23 +55,12 @@ extension ViewModel {
 
     func setDateBackCorner(_ corner: DateBackCorner) { edit { $0.dateBackCorner = corner.rawValue } }
 
+    /// The photograph's own day or data line again = nothing written by hand.
     func setDateStampDate(_ date: Date) {
-        guard date != dateStampDate else { return }
-        dateStampDate = date
-        scheduleEffectRender()
+        edit { $0.dateStamp = Calendar.current.isDate(date, inSameDayAs: editor.stamp.day) ? nil : date }
     }
 
-    func setShootingDataText(_ text: String) {
-        guard text != shootingDataText else { return }
-        shootingDataText = text
-        scheduleEffectRender()
-    }
-
-    func scheduleEffectRender() {
-        guard frame != nil else { return }
-        paramsDirty = true
-        scheduleRender()
-    }
+    func setShootingDataText(_ line: String) { edit { $0.shootingData = line == editor.stamp.data ? nil : line } }
 
     /// A gate change has to reload the preview because the crop is applied
     /// before the engine sees the frame. A toggle-off reloads the full frame,
@@ -79,7 +68,7 @@ extension ViewModel {
     func reloadPreviewForFilmEffect() {
         guard !exporting else { return }
         guard originalData != nil else {
-            scheduleEffectRender()
+            if frame != nil { paramsDirty = true; scheduleRender() }
             return
         }
         effectReloadNeeded = true
@@ -104,14 +93,11 @@ extension ViewModel {
                         try Self.previewFrame(data: data, typeHint: hint, cache: cache).healed(repairs).applying(crop).balanced(gains)
                     }.value
                     guard sourceGeneration == self.sourceGeneration else { continue }
-                    self.naturalAspect = CGFloat(decoded.width) / CGFloat(max(decoded.height, 1))
-                    self.recipe = self.normalized(self.recipe)
-                    let framed = (self.filmBorderEnabled
-                        ? decoded.centerCropped(toTargetAspect: self.filmCropAspect)
-                        : decoded).burned(Watermark.film(self.watermarkShelf.resolved(self.recipe.watermarks))).exposedLocally(self.recipe.filmLocals)
+                    let framed = await self.framed(decoded)
+                    guard sourceGeneration == self.sourceGeneration else { continue }
                     try await self.loadFrame(framed)
                 } catch {
-                    self.state = .failed(error.localizedDescription)
+                    self.state = .failed(words(error))
                     self.statusText = String(localized: "片边载入失败")
                 }
             }
@@ -142,10 +128,11 @@ extension ViewModel {
         if changed { saveLibraryManifest() }
     }
 
-    func ensureCameraEV(_ id: UUID) async {
+    /// `look`: the open photo's look as it is; else the one it is kept with.
+    func ensureCameraEV(_ id: UUID, for look: PhotoRecipe? = nil) async {
         // Only for a photo on 相机测光: it decodes the file twice (0.9 s of every open, measured, for nothing).
         guard let photo = library.first(where: { $0.id == id }), photo.cameraEV == nil,
-              photo.recipe.exposureMethod == PhotoRecipe.newPhotoMeter,
+              (look ?? photo.recipe).exposureMethod == PhotoRecipe.newPhotoMeter,
               let data = try? await originalData(for: photo) else { return }
         let hint = photo.typeIdentifier.flatMap(UTType.init)
         let ev = await Task.detached(priority: .userInitiated) { ImageDecoder.cameraExposureEV(data: data, typeHint: hint) }.value
@@ -174,34 +161,36 @@ extension ViewModel {
     func chooseNoFilm() { edit { $0.noFilm = true } }
 
     /// 无胶片: the original as the system renders it (RAW with its default look), scaled to `maxLongEdge`,
-    /// cut by the photo's crop, in `space`, 16-bit.
-    nonisolated static func plainPicture(_ data: Data, maxLongEdge: Int, crop: FrameCrop?,
-
-                                         space: CGColorSpace, typeHint: UTType? = nil) throws -> CGImage {
+    /// cut by the photo's crop, in `space`, 16-bit. `tiles`: parts of that alone (`ExportWriter.mosaic`).
+    nonisolated static func plainPicture(_ data: Data, maxLongEdge: Int, crop: FrameCrop?, space: CGColorSpace,
+                                         typeHint: UTType? = nil, tiles: Bool = false) throws -> CGImage {
         var image = CIImage(data: data, options: [.applyOrientationProperty: true])
-        // ImageIO's own size: a RAW Core Image cannot develop comes back nil or as its embedded preview.
-        let props = CGImageSourceCreateWithData(data as CFData, nil)
-            .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
-        let declared = max(props?[kCGImagePropertyPixelWidth] as? Int ?? 0, props?[kCGImagePropertyPixelHeight] as? Int ?? 0)
+        // A RAW Core Image cannot develop comes back nil or as its embedded preview.
+        let declared = ExportWriter.pixelSize(of: data).map { max($0.width, $0.height) } ?? 0
         let isRAW = typeHint?.conforms(to: .rawImage) == true
-        // A RAW under 1024 px is its embedded preview (Mamiya MEF's 192×144 TIFF, which ImageIO also declares).
+        // A RAW under 1024 px is its embedded preview (Mamiya MEF's 192×144 TIFF).
         if image.map({ let long = Int(max($0.extent.width, $0.extent.height))
             return long * 2 < declared || (isRAW && (long < 1024 || ImageDecoder.isBlack($0))) }) ?? true {
             image = try linearImage(ImageDecoder.decode(data: data, maxLongEdge: maxLongEdge, typeHint: typeHint))
         }
         guard var image else { throw DecodeError.unreadable(String(localized: "无法读取原图")) }
-        let long = max(image.extent.width, image.extent.height)
-        if long > CGFloat(maxLongEdge) {
-            let s = CGFloat(maxLongEdge) / long
-            image = image.transformed(by: CGAffineTransform(scaleX: s, y: s))
-        }
+        image = image.noLonger(than: maxLongEdge)
+        if let crop, !crop.isIdentity { image = crop.applied(to: image) }
         let context = CIContext(options: [.cacheIntermediates: false])
-        let r = image.extent.integral
-        guard let whole = context.createCGImage(image, from: r, format: .RGBA16, colorSpace: space) else {
+        if tiles {
+            // Core Image draws a large picture through half floats, a small or a straightened one straight into the 16
+            // bits, and a TIFF of those is up to 44 % larger: the tiles go the picture's own way.
+            image = ExportWriter.mosaic(image)
+            if crop == nil || crop!.angle == 0 && !crop!.hasKeystone,
+               let halves = context.createCGImage(image, from: image.extent, format: .RGBAh, colorSpace: space) { image = CIImage(cgImage: halves) }
+        }
+        // Drawn now: put off until the rows are asked for, a straightened crop's HEIF came out black (its writer got none).
+        guard let picture = GPUWork.run({
+            context.createCGImage(image, from: image.extent, format: .RGBA16, colorSpace: space, deferred: false)
+        }) else {
             throw DecodeError.unreadable(String(localized: "无法渲染原图"))
         }
-        guard let crop, !crop.isIdentity else { return whole }
-        return crop.render(whole, space: space) ?? whole
+        return picture.opaque
     }
 
     /// A decoded frame (linear ProPhoto floats, LibRaw's for the formats Core Image cannot read) as a CIImage.
@@ -233,7 +222,12 @@ extension ViewModel {
             statusText = catalog.isMonochrome(filmStock) ? String(localized: "黑白胶片只能印在黑白相纸上") : String(localized: "黑白相纸只能印黑白胶片")
             return
         }
-        edit { $0.printStock = stock }
+        edit {
+            $0.printStock = stock
+            // A paper chosen prints on it (the Mac app's rule): under a scan or an intermediate nothing moved, whatever was picked.
+            $0.params[FilmParam.scanFilm.key] = 0
+            $0.params[FilmParam.digitalIntermediate.key] = 0
+        }
     }
 
     // MARK: - film grid (胶片 › 对比)
@@ -249,14 +243,14 @@ extension ViewModel {
         let key = "\(editingPhotoID?.uuidString ?? "")|\(exportLookKey(recipe: keyed, crop: crop.isIdentity ? nil : crop))"
         if key != filmGridKey { filmGrid = [:]; filmGridKey = key }
         // The film on the photo first, then the shelf in order; cards already made are kept.
-        let ids = ([filmStock] + films.map(\.id)).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-            .filter { filmGrid[$0] == nil }
+        let shelf = films.map(\.id)
+        let ids = (shelf.filter { $0 == filmStock } + shelf.filter { $0 != filmStock }).filter { filmGrid[$0] == nil }
         guard !ids.isEmpty else { return }
         filmGridRunning = true
         engineLent = true
         // Small and colour-only: a card is for comparing colour and tone, so grain, halation, glare, the lens's
         // blur, leaks and diffusion are off (they cost most of a develop and do not show at this size).
-        let small = frame.downsampled(longEdge: 320)
+        let small = frame.downsampled(longEdge: 640)
         filmGridTask = Task { @MainActor [weak self] in
             guard let self else { return }
             for id in ids {
@@ -270,7 +264,7 @@ extension ViewModel {
                 r.dateBackEnabled = false
                 var delta = r.engineDelta(filmName: self.filmName(for: id), frameNumber: 12,
                                           imageAspect: CGFloat(small.width) / CGFloat(max(small.height, 1)),
-                                          stamp: self.dateStampDate, shootingData: self.shootingDataText,
+                                          stamp: self.editor.stamp,
                                           cameraEV: self.editingPhoto?.cameraEV)
                 delta[ParamDefaults.productDefaultsKey] = .bool(true)
                 delta["preview_long_edge"] = .number(800)        // the engine's least (800…8192; 480 was refused)
@@ -326,6 +320,7 @@ extension ViewModel {
         guard let frame, let engine else { return }
         let openDelta = currentOpenDelta()
         let place = currentRecipe.placesAutomatically
+        paramsDirty = false         // all in the open; a change made while it runs is not
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
@@ -345,11 +340,10 @@ extension ViewModel {
                     try engine.solve(placement: place)
                 }
                 NSLog("SpektraLab reopen: session ready")
-                self.paramsDirty = false
                 self.scheduleRender()
             } catch {
                 NSLog("SpektraLab reopen: FAILED %@", error.localizedDescription)
-                self.state = .failed(error.localizedDescription)
+                self.state = .failed(words(error))
             }
         }
     }

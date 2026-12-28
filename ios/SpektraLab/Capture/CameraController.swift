@@ -159,9 +159,10 @@ final class CameraController: NSObject, @unchecked Sendable {
     func start() async -> String? {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .notDetermined:
-            guard await AVCaptureDevice.requestAccess(for: .video) else { return String(localized: "没有相机权限") }
-        case .authorized: break
-        default: return String(localized: "没有相机权限，请在“设置 > Spektra Cam”里打开相机")
+            if await AVCaptureDevice.requestAccess(for: .video) { break }
+            fallthrough
+        case .denied, .restricted: return String(localized: "没有相机权限，请在“设置 > Spektra Cam”里打开相机")
+        default: break
         }
         return await withCheckedContinuation { done in
             queue.async {
@@ -226,14 +227,26 @@ final class CameraController: NSObject, @unchecked Sendable {
                 return
             }
             self.waitingLens = nil
-            if let old = self.input?.device, old != device {
-                _ = self.configure(device)
-                if old.position == device.position { self.carryManual(from: old, to: device) }
-            }
+            self.swap(to: device)
             self.levelFront()
             self.applyZoom(zoom)
             if let ready { DispatchQueue.main.async { ready() } }
         }
+    }
+
+    /// Another lens in: the settings made by hand go with it (`carryManual`); a focus point or an AE/AF lock does not,
+    /// it was the old lens's (the page kept saying 锁定 while the new lens ran free).
+    private func swap(to device: AVCaptureDevice) {
+        guard let old = input?.device, old != device else { return }
+        _ = configure(device)
+        if old.position == device.position { carryManual(from: old, to: device) }
+        aeafLocked = false
+        backToAuto(keepingBias: true)
+    }
+
+    /// A new visit to the camera: no focus point or AE/AF lock left from the last one.
+    func recentre() {
+        queue.async { self.aeafLocked = false; self.backToAuto(keepingBias: true) }
     }
 
     /// Preview and viewfinder frames turn with the window, from Apple's rotation coordinator: upright on a phone (90°
@@ -338,6 +351,8 @@ final class CameraController: NSObject, @unchecked Sendable {
         bayerSupported = output.availableRawPhotoPixelFormatTypes.contains { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
         output.isAppleProRAWEnabled = format == .proRAW && output.isAppleProRAWSupported
         if videoSettings != nil { applyVideo() }
+        // An iPad with another window beside this one: the camera stops there unless asked for.
+        if session.isMultitaskingCameraAccessSupported { session.isMultitaskingCameraAccessEnabled = true }
         return nil
     }
 
@@ -593,8 +608,8 @@ final class CameraController: NSObject, @unchecked Sendable {
         }
     }
 
-    /// Focus and meter on the centre again, continuously, with no exposure bias.
-    private func backToAuto() {
+    /// Focus and meter on the centre again, continuously, with no exposure bias (or the one there is).
+    private func backToAuto(keepingBias: Bool = false) {
         adjust { d in
             guard !self.aeafLocked else { return }
             let centre = CGPoint(x: 0.5, y: 0.5)
@@ -602,7 +617,7 @@ final class CameraController: NSObject, @unchecked Sendable {
             if d.isFocusModeSupported(.continuousAutoFocus) { d.focusMode = .continuousAutoFocus }
             if d.isExposurePointOfInterestSupported { d.exposurePointOfInterest = centre }
             if d.exposureMode != .custom, d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
-            d.setExposureTargetBias(0)
+            if !keepingBias { d.setExposureTargetBias(0) }
             d.isSubjectAreaChangeMonitoringEnabled = false
         }
     }
@@ -715,9 +730,10 @@ final class CameraController: NSObject, @unchecked Sendable {
                           let type = types.first(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }) {
                     // One sensor frame has no highlight room of its own (ProRAW's fusion has): taken 1 EV under the
                     // meter, a one-frame bracket so the viewfinder keeps its brightness. The film's own meter
-                    // (auto exposure) brings the picture back up. Not with flash: a bracket takes none.
+                    // (auto exposure) brings the picture back up. Not with flash: a bracket takes none. Nor with a shutter
+                    // or ISO set by hand: the shot is taken with those.
                     if flash == .off, self.output.maxBracketedCapturePhotoCount >= 1,
-                       let d = self.input?.device {
+                       let d = self.input?.device, d.exposureMode != .custom {
                         let bias = max(d.exposureTargetBias - 1, d.minExposureTargetBias)
                         rawSettings = AVCapturePhotoBracketSettings(
                             rawPixelFormatType: type, processedFormat: nil,
@@ -744,9 +760,8 @@ final class CameraController: NSObject, @unchecked Sendable {
                 if self.output.supportedFlashModes.contains(mode) { settings.flashMode = mode }
                 if let connection = self.output.connection(with: .video) {
                     let front = self.input?.device.position == .front
-                    connection.videoRotationAngle = front
-                        ? (self.frontRotation?.videoRotationAngleForHorizonLevelCapture ?? Self.rotationAngle())
-                        : Self.rotationAngle()
+                    let angle = front ? self.frontRotation?.videoRotationAngleForHorizonLevelCapture ?? Self.heldAngle : Self.heldAngle
+                    if connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }      // raises on any other
                     // A selfie as it was seen in the viewfinder (the Camera app's default, 镜像前置镜头).
                     if connection.isVideoMirroringSupported {
                         connection.automaticallyAdjustsVideoMirroring = false
@@ -763,10 +778,7 @@ final class CameraController: NSObject, @unchecked Sendable {
                         self.inFlight[id] = nil
                         if self.inFlight.isEmpty, let (d, z) = self.waitingLens {
                             self.waitingLens = nil
-                            if let old = self.input?.device, old != d {
-                                _ = self.configure(d)
-                                if old.position == d.position { self.carryManual(from: old, to: d) }
-                            }
+                            self.swap(to: d)
                             self.applyZoom(z)
                         }
                     }
@@ -780,7 +792,6 @@ final class CameraController: NSObject, @unchecked Sendable {
 
     /// The photo's rotation from how the phone is held (portrait 90°, landscape 0° / 180°).
     nonisolated(unsafe) static var heldAngle: CGFloat = 90
-    private static func rotationAngle() -> CGFloat { heldAngle }
 }
 
 extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {

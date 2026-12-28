@@ -7,14 +7,15 @@ A C++ exception that reaches `extern "C"` ends in std::terminate: the app dies w
 error (a bad_alloc on a large frame, a malformed profile). The calls the app makes to open and render a frame are
 wrapped so an exception becomes that call's failure, with its message in `spk_last_error`.
 
-Second (2026-12-20): `tools/engine-striped-edge.patch` lets the striped executor render the film edge (overscan):
-the plan follows the canvas after the whole-frame edge stage, the edge lettering's halo is sliced per band, and the
-two per-pixel edge kernels take the band's row offset. Checked on the Mac dylib: striped = unstriped within 6/65535.
+Second: `tools/engine-ios-gpu.patch`: a full-size render's big planes in files (the film edge at 48 MP does not fit in
+the memory an app is given otherwise), what the simulator's Metal needs to render at all, and the caches dropped after
+a command buffer the system refused (the app was left).
 
 Nothing else needs changing for iOS: the memory-pressure source and GPU family the Metal back end uses exist in the
 iOS SDK too. Every edit must match exactly the number of times expected, or nothing is written: a patched tree (or
 an upstream that moved the code) stops here rather than building something half-patched.
 """
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -66,12 +67,14 @@ def main() -> None:
                 sys.exit(f"{rel}: expected {times} of {old.strip()[:60]!r}, found {found}; nothing written")
             text = text.replace(old, new)
         patched[rel] = text
-    patch = Path(__file__).with_name("engine-striped-edge.patch")
-    subprocess.run(["patch", "-p1", "--dry-run", "-s", "-i", str(patch)], cwd=root, check=True)
+    patch = Path(__file__).resolve().with_name("engine-ios-gpu.patch")
+    # GIT_DIR=/dev/null keeps git from looking for a repository: inside one it skips paths it ignores, and engine/ is ignored.
+    apply = dict(cwd=root, check=True, env={**os.environ, "GIT_DIR": "/dev/null"})
+    subprocess.run(["git", "apply", "--check", str(patch)], **apply)
     for rel, text in patched.items():
         (root / rel).write_text(text, encoding="utf-8")
         print(f"patched {root / rel}")
-    subprocess.run(["patch", "-p1", "-s", "-i", str(patch)], cwd=root, check=True)
+    subprocess.run(["git", "apply", str(patch)], **apply)
     print(f"patched {root} with {patch.name}")
 
 

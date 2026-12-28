@@ -44,18 +44,14 @@ final class ViewModel {
     var layer2Source: Layer2Source? { get { editor.layer2Source } _modify { yield &editor.layer2Source } }
     var layer2Pending: Bool { get { editor.layer2Pending } _modify { yield &editor.layer2Pending } }
     var layer2Running: Bool { get { editor.layer2Running } _modify { yield &editor.layer2Running } }
-    var dateStampDate: Date { get { editor.dateStampDate } _modify { yield &editor.dateStampDate } }
-    var shootingDataText: String { get { editor.shootingDataText } _modify { yield &editor.shootingDataText } }
     var editingPhotoID: UUID? { get { editor.editingPhotoID } _modify { yield &editor.editingPhotoID } }
     var selectedLocal: UUID? { get { editor.selectedLocal } _modify { yield &editor.selectedLocal } }
     var selectedLocalPart: Int { get { editor.selectedLocalPart } _modify { yield &editor.selectedLocalPart } }
     var localMaskFlash: Int { get { editor.localMaskFlash } _modify { yield &editor.localMaskFlash } }
     var editingBaseRecipe: PhotoRecipe? { get { editor.editingBaseRecipe } _modify { yield &editor.editingBaseRecipe } }
     var editingBaseCrop: FrameCrop { get { editor.editingBaseCrop } _modify { yield &editor.editingBaseCrop } }
-    var openingPreview: UIImage? { get { editor.openingPreview } _modify { yield &editor.openingPreview } }
     var pickingNeutral: Bool { get { editor.pickingNeutral } _modify { yield &editor.pickingNeutral } }
     var pickingRepair: Bool { get { editor.pickingRepair } _modify { yield &editor.pickingRepair } }
-    var repairNote: String? { get { editor.repairNote } _modify { yield &editor.repairNote } }
     var neutralNote: String? { get { editor.neutralNote } _modify { yield &editor.neutralNote } }
     var filmGrid: [String: UIImage] { get { editor.filmGrid } _modify { yield &editor.filmGrid } }
     var filmGridRunning: Bool { get { editor.filmGridRunning } _modify { yield &editor.filmGridRunning } }
@@ -80,6 +76,7 @@ final class ViewModel {
     }
     var recipeSourcePhotoID: UUID? { get { libraryStore.recipeSourcePhotoID } _modify { yield &libraryStore.recipeSourcePhotoID } }
     var importFailures: ImportFailures? { get { libraryStore.importFailures } _modify { yield &libraryStore.importFailures } }
+    var unsaved: String? { get { libraryStore.unsaved } _modify { yield &libraryStore.unsaved } }
     var cullSnoozes: Int { get { libraryStore.cullSnoozes } _modify { yield &libraryStore.cullSnoozes } }
     var batchExporting: Bool { get { libraryStore.batchExporting } _modify { yield &libraryStore.batchExporting } }
     var thumbnailsToDevelop: [UUID] { get { libraryStore.thumbnailsToDevelop } _modify { yield &libraryStore.thumbnailsToDevelop } }
@@ -110,6 +107,8 @@ final class ViewModel {
     }
 
     var statusText = ""
+    /// The engine's own words of the last failure (`words`), for 诊断信息.
+    @ObservationIgnored var lastError: String?
 
 
 
@@ -146,8 +145,6 @@ final class ViewModel {
 
 
     /// The open photo's file type, for decoding it again at export size.
-    var pickedItem: PhotosPickerItem?
-
     var originalTypeHint: UTType?
 
     /// The open photo's original file, which the export decodes at full size (never a preview's bytes).
@@ -207,7 +204,11 @@ final class ViewModel {
         forgetCameraEVsOnce()
         // Develops unused for a while go (Settings › 冲洗缓存); they are made again when needed.
         let root = libraryRootURL, days = DevelopCache.keepDays
-        if days > 0 { Task.detached(priority: .background) { DevelopCache.prune(in: root, olderThanDays: days) } }
+        Task.detached(priority: .background) {
+            if days > 0 { DevelopCache.prune(in: root, olderThanDays: days) }
+            DevelopCache.dropShort(in: root)
+            DevelopCache.clearTemporary()
+        }
         loadClipboardRecipe()
         loadSavedRecipes()
 
@@ -216,22 +217,18 @@ final class ViewModel {
             let engine = try SpektraEngine(device: device, resources: resources)
             self.engine = engine
             self.renderer = CanvasRenderer(device: device)
+            renderer?.looked = { [weak self] in self?.lookedAt($0) }
             state = .empty
             statusText = String(localized: "就绪 · \(catalog.films.count) 款胶片 · \(catalog.papers.count) 款相纸")
         } catch {
-            state = .failed(error.localizedDescription)
+            state = .failed(words(error))
             statusText = String(localized: "资源准备失败")
         }
     }
 
-    /// The last run's crash note (`CrashLog`), shown once.
-    func reportPreviousCrash() {
-        guard let crash = CrashLog.take() else { return }
-        state = .failed(String(localized: "上次异常退出：\(crash)"))
-        statusText = String(localized: "上次异常退出 · \(crash)")
-    }
 
-
+    /// The shots' file sizes (`negativeBytes`).
+    @ObservationIgnored var originalBytes: [UUID: Int64] = [:]
     /// 水印's marks on disk.
     @ObservationIgnored lazy var watermarkShelf = WatermarkShelf(root: libraryRoot)
     @ObservationIgnored lazy var lutShelf = LUTShelf(root: libraryRoot)
@@ -283,26 +280,34 @@ final class ViewModel {
     func sceneBecameActive() {
         let away = backgroundedAt.map { Date().timeIntervalSince($0) } ?? 0
         backgroundedAt = nil
+        renderer?.drawAgain()
+        if unsaved != nil { saveLibraryManifest(); saveTrash(); storeSavedRecipes() }      // room may have been made meanwhile
         pruneExpiredNegatives()
         takeCameraRequestFromIntent()
         Task { await collectHandedOver() }
+        if !launched { resumeDevelops() }
         guard !launched || away >= 120 else { return }
         launched = true
         let target = UserDefaults.standard.string(forKey: Self.reopenKey)
             ?? (UserDefaults.standard.bool(forKey: "SpektraLab.openToCamera") ? "camera" : "last")
-        guard target != "last", !exporting else { return }
+        guard target != "last", !exporting, !batchExporting else { return }
         if editingPhotoID != nil { closeEditor() }   // the look is saved as it closes
         if target == "camera" { cameraRequested = true }
     }
 
     func sceneWentToBackground() {
         backgroundedAt = Date()
+        engine?.trimPool()          // what the renders left; the engine's own timer (60 s) stands still from here on
+        note(undeveloped: Array(developingIDs))
         // The open photo's look is otherwise written only when the editor closes: iOS may end the app in the
         // background, and every edit since opening went with it.
         if let id = editingPhotoID, let index = library.firstIndex(where: { $0.id == id }) {
             let recipe = currentRecipe
             library[index].recipe = recipe
-            library[index].isEdited = library[index].isEdited || recipe != editingBaseRecipe || crop != editingBaseCrop
+            if recipe != editingBaseRecipe || crop != editingBaseCrop {
+                library[index].isEdited = true
+                note(undeveloped: [id])         // its wall picture is made once the editor closes
+            }
             saveLibraryManifest()
         }
     }
@@ -323,12 +328,10 @@ final class ViewModel {
 
     var exportEstimate: ExportEstimate?
 
-    /// `ExportWriter.detailRatio` of the open photo for a format and quality.
-    var estimateRatio: (key: String, value: Double)?
-
     var estimateTask: Task<Void, Never>?
 
-    var estimatePreview: (identity: String, image: CGImage)?
+    /// `exportTiles` as made last, of what, and the film edge as the canvas shows it.
+    var estimateTiles: (key: String, image: CGImage, edge: ExportWriter.FilmEdge?)?
 }
 
 /// Encoding, off the main actor.
@@ -370,65 +373,75 @@ enum ExportWriter {
         return url
     }
 
-    /// How many bytes a pixel of this original really costs at its full size, against what its preview-sized
-    /// picture suggests: 16 full-resolution tiles from across the frame, encoded as one mosaic, over the preview
-    /// scaled up one for one. ~0.5 for a 48 MP phone picture, ~1 for 12 MP (checked on the Mac against real HEIF
-    /// exports: within 20 %, the calibration takes the rest). Held to 0.2…1.
-    nonisolated static func detailRatio(_ data: Data, options: ExportOptions) -> Double? {
-        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
-              let thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                                                       kCGImageSourceCreateThumbnailWithTransform: true,
-                                                                       kCGImageSourceThumbnailMaxPixelSize: 1920] as CFDictionary),
-              let full = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
-        let e = full.extent, big = Double(e.width * e.height), small = Double(thumb.width * thumb.height)
-        guard big > small * 1.5, let thumbBytes = encodedSize(thumb, options: options) else { return 1 }
-        guard let tiles = tileMosaic(full, space: CGColorSpace(name: CGColorSpace.displayP3)!) else { return 1 }
-        guard let tileBytes = encodedSize(tiles, options: options) else { return nil }
-        let side = tiles.width
-        let atFull = Double(tileBytes) * big / Double(side * side)
-        let scaledUp = Double(thumbBytes) * big / small
-        return min(max(atFull / scaledUp, 0.2), 1)
+    /// Many tiles, or a sky over grass is badly drawn from (36 of 256 px: 10 % off); not too small, or a smooth picture's
+    /// HEIF pays for their seams (128 px: 12 %).
+    nonisolated static let tile = 192, tilesAcross = 12
+    /// A picture of no more pixels is taken whole.
+    nonisolated static let wholePixels = 6_000_000
+
+    /// Where the `i`th tile begins along a side: on a block of 64.
+    nonisolated static func tileStart(_ i: Int, of side: CGFloat) -> CGFloat {
+        ((side - CGFloat(tile)) * (CGFloat(i) + 0.5) / CGFloat(tilesAcross) / 64).rounded(.down) * 64
     }
 
-    /// The encoded size of `cgImage` with these options, in memory, without
-    /// metadata. Used for the size estimate.
-    /// 16 tiles of 384 px taken across `full` at its own scale, side by side in one 1536 px square; nil if smaller.
-    /// `halfFloat`: through half-float buffers as the export's 后期 pass does — the 16-bit file then carries ~11
-    /// significant bits, which LZW packs far tighter than Core Image's full 16.
-    nonisolated static func tileMosaic(_ full: CIImage, space: CGColorSpace, halfFloat: Bool = false) -> CGImage? {
-        let e = full.extent, t = CGFloat(384), n = 4
-        guard e.width > t * 2, e.height > t * 2 else { return nil }
+    /// 144 tiles of 192 px taken across `full` at its own scale, side by side in one 2304 px square; all of a picture
+    /// not much larger than that. They start on the encoders' blocks (64 px, from the top left) as the picture does: a
+    /// photograph that is a JPEG or a HEIF already costs up to a third more when its own blocks fall across those.
+    nonisolated static func mosaic(_ full: CIImage) -> CIImage {
+        let e = full.extent, t = CGFloat(tile), n = tilesAcross
+        guard e.width * e.height > CGFloat(wholePixels), min(e.width, e.height) > t else { return full }
         var mosaic = CIImage.empty()
         for i in 0..<n {
             for j in 0..<n {
-                let x = e.minX + (e.width - t) * (CGFloat(i) + 0.5) / CGFloat(n)
-                let y = e.minY + (e.height - t) * (CGFloat(j) + 0.5) / CGFloat(n)
+                let x = e.minX + tileStart(i, of: e.width), y = e.maxY - tileStart(j, of: e.height) - t
                 let tile = full.cropped(to: CGRect(x: x, y: y, width: t, height: t))
                     .transformed(by: CGAffineTransform(translationX: CGFloat(i) * t - x, y: CGFloat(j) * t - y))
                 mosaic = tile.composited(over: mosaic)
             }
         }
-        let side = t * CGFloat(n), box = CGRect(x: 0, y: 0, width: side, height: side)
-        let context = CIContext(options: [.cacheIntermediates: false])
-        guard halfFloat else { return context.createCGImage(mosaic.cropped(to: box), from: box, format: .RGBA16, colorSpace: space) }
-        guard let half = context.createCGImage(mosaic.cropped(to: box), from: box, format: .RGBAh, colorSpace: space) else { return nil }
-        return context.createCGImage(CIImage(cgImage: half), from: box, format: .RGBA16, colorSpace: space)
+        return mosaic.cropped(to: CGRect(x: 0, y: 0, width: t * CGFloat(n), height: t * CGFloat(n)))
     }
 
-    /// Bytes a pixel of a lossless (TIFF / PNG) 无胶片 export costs: tiles of the original as Core Image develops it
-    /// (what the export writes), at the export's `scale`, encoded as the export will be. Scaled up from the 8-bit
-    /// preview instead, a 16-bit TIFF came out +47…52 %. Nil when Core Image cannot develop the file.
-    nonisolated static func plainBytesPerPixel(_ data: Data, scale: Double, options: ExportOptions) -> Double? {
-        guard var full = CIImage(data: data, options: [.applyOrientationProperty: true]),
-              let space = options.colorSpace.cgColorSpace else { return nil }
-        if scale < 0.999 { full = full.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) }
-        guard let tiles = tileMosaic(full, space: space, halfFloat: true), let bytes = encodedSize(tiles, options: options) else { return nil }
-        return Double(bytes) / Double(tiles.width * tiles.height)
+    /// A print with the film edge, and where its pictures lie on it (`SpektraEngine.gates`).
+    struct FilmEdge: @unchecked Sendable {
+        let print: CGImage
+        let gates: [[CGPoint]]
+        /// The look's grain, 1 = the film's own.
+        let grain: Double
+
+        /// How the edge's bytes grow with the file's side, as a power: a HEIF's or JPEG's outlines with the side, the grain
+        /// with nearly the area (measured, 12 and 48 MP, 7 films: 0.8…1.3 without grain, 1.4…1.8 at 0.4, 1.5…2.2 at 1).
+        static func growth(grain: Double, lossy: Bool) -> Double { lossy ? 1.1 + 0.7 * min(max(grain, 0), 1).squareRoot() : 2 }
+
+        /// The bytes the edge alone takes in a file `scale` times as long on a side: `print`'s, its pictures blackened. It
+        /// costs the same round any picture.
+        func bytes(scaledBy scale: Double, options: ExportOptions) -> Double? {
+            let (w, h) = (print.width, print.height)
+            guard let space = print.colorSpace, !gates.isEmpty,
+                  let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 16, bytesPerRow: 0, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)
+            else { return nil }
+            context.draw(print, in: CGRect(x: 0, y: 0, width: w, height: h))
+            context.setFillColor(gray: 0, alpha: 1)
+            var black = 0.0                         // the pictures' share of the print
+            for gate in gates {
+                let at = gate.map { CGPoint(x: $0.x * CGFloat(w), y: (1 - $0.y) * CGFloat(h)) }
+                context.addLines(between: at)
+                context.fillPath()
+                black += abs(zip(gate, gate.dropFirst() + gate.prefix(1)).reduce(0) { $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y }) / 2
+            }
+            guard let edge = context.makeImage(), let all = encodedSize(edge, options: options) else { return nil }
+            context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            guard let nothing = context.makeImage().flatMap({ encodedSize($0, options: options) }) else { return nil }
+            return max(Double(all) - Double(nothing) * black, 0) * pow(scale, Self.growth(grain: grain, lossy: options.format.usesQuality))
+        }
     }
 
-    nonisolated static func encodedSize(_ cgImage: CGImage, options: ExportOptions) -> Int? {
+    /// The encoded size of `cgImage` with these options, in memory, without metadata. Used for the size estimate.
+    /// With a gain map as `write` does it: ImageIO's file, the HEIF too.
+    nonisolated static func encodedSize(_ cgImage: CGImage, options: ExportOptions, gainMap: HDRGainMap.Attachment? = nil) -> Int? {
         switch options.format {
-        case .heif:
+        case .heif where gainMap == nil:
             guard let space = options.colorSpace.cgColorSpace else { return nil }
             let context = CIContext(options: [.cacheIntermediates: false])
             let ciOptions: [CIImageRepresentationOption: Any] = [
@@ -439,14 +452,14 @@ enum ExportWriter {
                                                                 colorSpace: space,
                                                                 options: ciOptions)
             return data?.count
-        case .jpeg, .tiff16, .png:
+        case .heif, .jpeg, .tiff16, .png:
             let data = NSMutableData()
             guard let destination = CGImageDestinationCreateWithData(
                 data as CFMutableData, options.format.utType.identifier as CFString, 1, nil) else {
                 return nil
             }
             var properties: [CFString: Any] = [:]
-            if options.format == .jpeg {
+            if options.format.usesQuality {
                 properties[kCGImageDestinationLossyCompressionQuality] = options.quality
             } else if options.format == .tiff16 {
                 properties[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFCompression: 5]
@@ -459,6 +472,7 @@ enum ExportWriter {
                 image = widened
             }
             CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+            if let gainMap { try? HDRGainMap.attach(gainMap, to: destination) }
             guard CGImageDestinationFinalize(destination) else { return nil }
             return data.length
         }
@@ -478,13 +492,32 @@ enum ExportWriter {
 
     /// The original file's pixel size, upright.
     nonisolated static func pixelSize(of data: Data) -> (width: Int, height: Int)? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        let source = CGImageSourceCreateWithData(data as CFData, nil)
+        let header = source.flatMap(headerSize)
+        // A RAW's size is LibRaw's: iOS gives many makers' embedded preview's (a Panasonic's 1920 × 1440 for 5184 × 3888,
+        // Fujifilm, Olympus), none at all (Leaf, Phase One), or calls the file a TIFF (Hasselblad, Mamiya).
+        let type = source.flatMap(CGImageSourceGetType).flatMap { UTType($0 as String) }, isRAW = type?.conforms(to: .rawImage) == true
+        var width = 0, height = 0
+        guard isRAW || header == nil || type == .tiff, SPKLibRawSize(data, &width, &height),
+              isRAW || width * height > header.map({ $0.width * $0.height }) ?? 0 else { return header }
+        return (width, height)
+    }
+
+    private nonisolated static func headerSize(_ source: CGImageSource) -> (width: Int, height: Int)? {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = props[kCGImagePropertyPixelWidth] as? Int,
               let height = props[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0 else { return nil }
         let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
         return (5...8).contains(orientation) ? (height, width) : (width, height)
+    }
+
+    /// The photograph as a full-size decode has it: the file's size, or — a RAW's header may give its preview's — the shape decoded.
+    nonisolated static func photographSize(of data: Data, decoded: DecodedFrame) -> PixelSize {
+        let own = PixelSize(width: decoded.width, height: decoded.height)
+        guard let file = pixelSize(of: data),
+              abs(Double(file.width * own.height) / Double(file.height * own.width) - 1) < 0.005 else { return own }
+        return PixelSize(width: file.width, height: file.height)
     }
 
     /// 10-bit HEIF through Core Image; ImageIO's HEIC writer is 8-bit only.
@@ -588,8 +621,13 @@ enum PhotoLibrary {
         return created.id
     }
 
-    /// Moves one asset to Recently Deleted (iOS asks first); false if refused or gone.
-    static func deleteAsset(_ id: String) async -> Bool { await deleteAssets([id]) > 0 }
+    /// Old prints to Recently Deleted (iOS asks first). False: they are still there — no access to Photos (an export only
+    /// asks to add), or the answer was no.
+    static func removePrints(_ ids: [String]) async -> Bool {
+        guard await PhotoAssets.authorize() else { return false }
+        let gone = await deleteAssets(ids)
+        return gone > 0 || gone == 0 && PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized   // deleted there before
+    }
 
     /// Moves assets to Recently Deleted (iOS asks first): how many went, 0 if none was found, −1 if refused.
     nonisolated static func deleteAssets(_ ids: [String]) async -> Int {
@@ -602,10 +640,10 @@ enum PhotoLibrary {
     }
 }
 
-enum ExportError: Error, CustomStringConvertible {
+enum ExportError: LocalizedError {
     case permissionDenied, encodingFailed
 
-    var description: String {
+    var errorDescription: String? {
         self == .permissionDenied ? String(localized: "没有相册写入权限，请在系统设置里允许")
                                   : String(localized: "照片编码失败，无法导出")
     }
@@ -619,6 +657,8 @@ struct PreviewFrame: @unchecked Sendable {
     let height: Int
     let elapsedMs: Double
     let progressID: String
+    /// The zoom's detail through the same 后期.
+    var detail: EnginePart.Picture? = nil
 }
 
 /// The lowest `os_proc_available_memory()` seen between creation and `stop()`, in MB.

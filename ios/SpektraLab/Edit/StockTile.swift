@@ -10,20 +10,24 @@ import UniformTypeIdentifiers
 
 struct ParamSlider: View {
     let control: ParamControl
+    let title: String
     @Binding var value: Double
 
     var body: some View {
         VStack(spacing: 4) {
             HStack {
-                Text(control.title).font(.footnote)
+                Text(title).font(.footnote)
                 Spacer()
                 Text(formatted)
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(value == control.defaultValue ? Color.labDim : Color.labCream)
             }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { value = control.defaultValue }        // as every slider of 后期
             Slider(value: $value, in: control.range)
                 .tint(Color.labRed)
         }
+        .accessibilityElement(children: .combine)
     }
 
     private var formatted: String {
@@ -36,6 +40,8 @@ struct ParamSlider: View {
         if control.key == FilmParam.preflash.key {
             return String(format: "%.3f", value)
         }
+        if control.key == FilmParam.glareAmount.key { return String(format: "%.1f×", value) }
+        if control.key == FilmParam.grainSoftness.key { return String(format: "%.1f µm", value) }
         if control.range.lowerBound < 0 {
             return String(format: "%+.2f", value)
         }
@@ -70,14 +76,14 @@ struct StockTile: View, Equatable {
                                 .font(.system(.caption2))
                                 .foregroundStyle(Color.labRed)
                                 .background(Color.labCream, in: Circle())
-                                .offset(x: 4, y: -4)
+                                .offset(x: 2, y: 1)
                         }
                     }
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(stock.name)
                         .font(.system(.caption2, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.labCream : Color.secondary)
+                        .foregroundStyle(selected ? Color.labCream : Color.labCream.opacity(0.8))
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .minimumScaleFactor(0.9)
@@ -86,7 +92,7 @@ struct StockTile: View, Equatable {
                     Text(typeLabel)
                         .font(.system(.caption2, design: .rounded, weight: .semibold))
                         .tracking(0.5)
-                        .foregroundStyle(selected ? Color.labRed : Color.secondary.opacity(0.65))
+                        .foregroundStyle(selected ? Color.labRed : Color.labDim)
                         .lineLimit(1)
                 }
                 .frame(width: 108, alignment: .leading)

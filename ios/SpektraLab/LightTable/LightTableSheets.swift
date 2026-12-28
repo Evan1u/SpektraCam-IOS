@@ -12,6 +12,7 @@ struct LightTableAddSheet: View {
     let room: Int
     let layDown: ([UUID]) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.labWindowWidth) private var windowWidth
     @State private var picked: [UUID] = []
 
     var body: some View {
@@ -22,14 +23,16 @@ struct LightTableAddSheet: View {
                         let on = onTable.contains(photo.id), k = picked.firstIndex(of: photo.id)
                         Color.labPanel
                             .aspectRatio(1, contentMode: .fit)
-                            .overlay { Image(uiImage: photo.thumbnail).resizable().scaledToFill() }
+                            .overlay { WallPicture(picture: photo.thumbnail, side: windowWidth / 4) }
                             .overlay { if on { Color.black.opacity(0.55) } }
                             .overlay(alignment: .topTrailing) {
                                 if let k {
-                                    Text("\(k + 1)").font(.system(.caption2, weight: .bold)).foregroundStyle(.white)
+                                    Text("\(k + 1)").font(.system(.caption2, weight: .bold)).foregroundStyle(.black)
                                         .frame(width: 22, height: 22).background(Color.labRed, in: Circle()).padding(5)
                                 } else if on {
-                                    Text(String(localized: "已在台上")).font(.system(.caption2, weight: .semibold)).padding(5)
+                                    Text(String(localized: "已在台上")).font(.system(.caption2, weight: .semibold))
+                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                        .background(Color.labInk.opacity(0.72), in: Capsule()).padding(4)
                                 }
                             }
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -37,9 +40,11 @@ struct LightTableAddSheet: View {
                             .onTapGesture {
                                 guard !on else { return }
                                 if let k { picked.remove(at: k) } else if picked.count < room { picked.append(photo.id) }
+                                else { model.libraryMessage = LightTablePane.full }
                             }
                             .accessibilityLabel(model.filmName(for: photo.recipe.filmID))
-                            .accessibilityAddTraits(k != nil ? .isSelected : [])
+                            .accessibilityValue(on ? String(localized: "已在台上") : "")
+                            .accessibilityAddTraits(k != nil ? [.isButton, .isSelected] : .isButton)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -49,11 +54,13 @@ struct LightTableAddSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(String(localized: "取消")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "放上 \(picked.count) 张")) { layDown(picked); dismiss() }.disabled(picked.isEmpty)
+                    Button(picked.isEmpty ? String(localized: "放上") : String(localized: "放上 \(picked.count) 张")) { layDown(picked); dismiss() }
+                        .disabled(picked.isEmpty)
                 }
             }
             .background(Color.labInk.ignoresSafeArea())
         }
+        .libraryNote(model)
         .tint(Color.labRed)
         .preferredColorScheme(.dark)
     }
@@ -62,34 +69,34 @@ struct LightTableAddSheet: View {
 /// A long press beside the table's own gestures: it begins only when the finger stays put (a drag that starts
 /// first carries the film instead). Once it has begun the table's other gestures are switched off until the finger
 /// lifts, and the press reports where the finger is (nil when it lifts).
-final class LongPressOpen: NSObject, UIGestureRecognizerDelegate {
-    private let track: (CGPoint?) -> Void
+/// Its own target and delegate: it lives and goes with the view (held in a static list, every table opened stayed
+/// in memory with it).
+final class LongPressOpen: UILongPressGestureRecognizer, UIGestureRecognizerDelegate {
+    private var track: (CGPoint?) -> Void = { _ in }
     /// Whether a press may begin at all (the loupe tool on): off, it never begins, so it cancels no carry.
-    private let enabled: () -> Bool
-    private static var kept: [LongPressOpen] = []
+    private var allowed: () -> Bool = { true }
 
-    private init(_ track: @escaping (CGPoint?) -> Void, enabled: @escaping () -> Bool) { self.track = track; self.enabled = enabled }
-
-    @MainActor static func attach(to view: UIView, enabled: @escaping () -> Bool = { true }, track: @escaping (CGPoint?) -> Void) {
-        let target = LongPressOpen(track, enabled: enabled)
-        kept.append(target)
-        let press = UILongPressGestureRecognizer(target: target, action: #selector(pressed(_:)))
+    static func attach(to view: UIView, enabled: @escaping () -> Bool = { true }, track: @escaping (CGPoint?) -> Void) {
+        let press = LongPressOpen()
+        press.track = track
+        press.allowed = enabled
+        press.addTarget(press, action: #selector(pressed))
         press.minimumPressDuration = 0.45
         press.allowableMovement = 8
         press.cancelsTouchesInView = false
-        press.delegate = target
+        press.delegate = press
         view.addGestureRecognizer(press)
     }
 
-    @MainActor @objc private func pressed(_ r: UILongPressGestureRecognizer) {
-        guard let v = r.view else { return }
-        let others = (v.gestureRecognizers ?? []).filter { $0 !== r }
-        switch r.state {
+    @objc private func pressed() {
+        guard let v = view else { return }
+        let others = (v.gestureRecognizers ?? []).filter { $0 !== self }
+        switch state {
         case .began:
             others.forEach { $0.isEnabled = false; $0.isEnabled = true }      // cancels a carry or a hold in progress
-            track(r.location(in: v))
+            track(location(in: v))
         case .changed:
-            track(r.location(in: v))
+            track(location(in: v))
         default:
             track(nil)
         }
@@ -97,7 +104,7 @@ final class LongPressOpen: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ a: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool { true }
 
-    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { MainActor.assumeIsolated { enabled() } }
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { allowed() }
 }
 
 
@@ -176,7 +183,7 @@ struct LightTableExportSheet: View {
                         Text(String(localized: "标准 · 2048 像素")).tag(2048)
                         Text(String(localized: "高清 · 4096 像素")).tag(4096)
                         Text(String(localized: "超大 · 8192 像素")).tag(8192)
-                        Text(String(localized: "按纸张打印 · 300 dpi（\(printEdge) 像素）")).tag(-1)
+                        Text(String(localized: "按纸张打印 · 300 dpi（\(String(printEdge)) 像素）")).tag(-1)
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
@@ -213,6 +220,7 @@ struct LightTableExportSheet: View {
             .navigationTitle(String(localized: "导出观片台"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(String(localized: "取消")) { dismiss() }.disabled(working != nil) } }
+            .interactiveDismissDisabled(working != nil)
         }
         .preferredColorScheme(.dark)
     }
@@ -221,6 +229,11 @@ struct LightTableExportSheet: View {
         guard let table else { return }
         let longEdge = edge > 0 ? edge : printEdge
         if sharp {
+            // Shots still being developed hold the engine: the films would come out soft.
+            while !model.engineIdle {
+                working = String(localized: "等前面的照片冲洗完…")
+                try? await Task.sleep(for: .milliseconds(300))
+            }
             // The films that have no sharp develop yet, made one by one (the engine has one session).
             let missing = table.filmsOnTable.filter { id in table.frame(id).map { LightTableFullRead.ref($0) == nil } ?? false }
             for (i, id) in missing.enumerated() {
@@ -230,26 +243,27 @@ struct LightTableExportSheet: View {
             if !missing.isEmpty { table.reopen(model.lightTableFrames) }
         }
         working = String(localized: "正在画观片台…")
-        await Task.yield()
-        let picture: CGImage?
-        switch style {
-        case "sheet": picture = table.exportLayout(longEdge: Double(longEdge), sharp: sharp, sheet: true)
-        case "photos": picture = table.exportLayout(longEdge: Double(longEdge), sharp: sharp)
-        case "poster": picture = table.exportPoster(longEdge: Double(longEdge), sharp: sharp)
-        default: picture = table.exportPicture(longEdge: Double(longEdge), sharp: sharp)
-        }
-        guard let image = picture else {
-            working = nil
+        let stamp = Date().formatted(.iso8601.year().month().day())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Spektra Cam \(String(localized: "观片台")) \(stamp).jpg")
+        let export = table.export()
+        let made = await Task.detached(priority: .userInitiated) { [style, sharp] () -> Bool in
+            let picture = switch style {
+            case "sheet": export.exportLayout(longEdge: Double(longEdge), sharp: sharp, sheet: true)
+            case "photos": export.exportLayout(longEdge: Double(longEdge), sharp: sharp)
+            case "poster": export.exportPoster(longEdge: Double(longEdge), sharp: sharp)
+            default: export.exportPicture(longEdge: Double(longEdge), sharp: sharp)
+            }
+            try? FileManager.default.removeItem(at: url)
+            guard let picture, let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+            else { return false }
+            CGImageDestinationAddImage(dest, picture, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
+            return CGImageDestinationFinalize(dest)
+        }.value
+        working = nil
+        guard made else {
             model.libraryMessage = String(localized: "观片台导出失败")
             return
         }
-        let stamp = Date().formatted(.iso8601.year().month().day())
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Spektra Cam \(String(localized: "观片台")) \(stamp).jpg")
-        try? FileManager.default.removeItem(at: url)
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { working = nil; return }
-        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { working = nil; return }
-        working = nil
         dismiss()
         try? await Task.sleep(for: .milliseconds(400))      // the sheet gone before the share sheet comes
         ShareController.present(url: url) { try? FileManager.default.removeItem(at: url) }

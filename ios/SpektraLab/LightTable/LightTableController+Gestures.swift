@@ -141,7 +141,7 @@ extension LightTableController {
         turningAngle = nil
         shown[c.id]?.held = false
         model.keepOn(c.id)
-        if c.turns, let it = model.item(c.id) { say(L("\(caption(c.id)), at \(LightTable.degrees(it.rot)).")) }
+        if c.turns { sayTurn(c.id) }
         store.save(model)
         changed(textures: true)
     }
@@ -239,7 +239,7 @@ extension LightTableController {
         turningAngle = nil
         model.keepOn(id)
         fingersDown = false
-        if let it = model.item(id) { say(L("\(caption(id)), at \(LightTable.degrees(it.rot)).")) }
+        sayTurn(id)
         store.save(model)
         changed(textures: true)
     }

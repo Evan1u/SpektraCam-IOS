@@ -28,6 +28,10 @@ final class LightTableMetalView: MTKView, MTKViewDelegate {
     let controller: LightTableController
     /// The room the page's controls leave round the table, points.
     var inset = LightTableViewport.Insets() { didSet { setNeedsLayout() } }
+    /// This app: the page waits off screen (`MainTabs`), and nothing is drawn. A layer off the screen gives its next
+    /// drawable only after up to a second, waited for on the main thread: the library stood still for the 20 s the
+    /// gloss drifts after a touch.
+    var asleep = false { didSet { if asleep != oldValue { pace(); if !asleep { setNeedsDisplay() } } } }
     /// The chosen film's ring, 4 points out, drawn over the picture and moved with it at every
     /// picture, so it follows the film as it eases, is carried and turned. Nil colour: no ring (the
     /// harness draws its own). The page's is `ringWhite`.
@@ -297,7 +301,7 @@ final class LightTableMetalView: MTKView, MTKViewDelegate {
     func draw(in view: MTKView) {
         defer { pace(); placeRing() }
         frameClock.tick()
-        guard let renderer = controller.renderer, let frame = controller.advance() else { return }
+        guard !asleep, let renderer = controller.renderer, let frame = controller.advance() else { return }
         guard let drawable = currentDrawable, let cb = renderer.queue.makeCommandBuffer() else { return }
         let vp = controller.viewport
         renderer.draw(frame.scene, centre: CGPoint(x: vp.cx, y: vp.cy), s: vp.s, view: vp.size,
@@ -310,7 +314,7 @@ final class LightTableMetalView: MTKView, MTKViewDelegate {
 
     /// At the display's rate while something moves; paused, drawn on asking, otherwise.
     private func pace() {
-        let run = controller.needsFrames
+        let run = controller.needsFrames && !asleep
         if run == !isPaused { return }
         isPaused = !run
         enableSetNeedsDisplay = !run
@@ -321,6 +325,7 @@ final class LightTableMetalView: MTKView, MTKViewDelegate {
 struct LightTableView: UIViewRepresentable {
     let controller: LightTableController
     var inset = LightTableViewport.Insets()
+    var asleep = false
     var configure: ((LightTableMetalView) -> Void)? = nil
 
     func makeUIView(context: Context) -> LightTableMetalView {
@@ -332,11 +337,13 @@ struct LightTableView: UIViewRepresentable {
 
     func updateUIView(_ view: LightTableMetalView, context: Context) {
         if view.inset != inset { view.inset = inset }
+        view.asleep = asleep
     }
 
     static func dismantleUIView(_ view: LightTableMetalView, coordinator: ()) {
         view.isPaused = true
         view.delegate = nil
+        LightTableGestures.detach(from: view)
     }
 }
 

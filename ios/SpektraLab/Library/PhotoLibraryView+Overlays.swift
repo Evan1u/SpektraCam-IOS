@@ -1,11 +1,11 @@
-//  PhotoLibraryView+Overlays.swift — the empty state, the busy overlay and the toast. Split out of PhotoLibraryView.swift (2026-12-03).
+//  PhotoLibraryView+Overlays.swift — the empty state, the busy overlay and the note (`libraryNote`). Split out of PhotoLibraryView.swift (2026-12-03).
 
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 
 extension PhotoLibraryView {
-    // MARK: - empty, busy, toast
+    // MARK: - empty, busy
 
     var emptyState: some View {
         VStack(spacing: 0) {
@@ -47,8 +47,8 @@ extension PhotoLibraryView {
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
-                        .foregroundStyle(.white)
-                        .labGlassTint(Color.labRed.opacity(0.16), in: Capsule())
+                        .foregroundStyle(.black)
+                        .labGlassTint(Color.labRed, in: Capsule())
                 }
                 .tint(Color.labCream)
 
@@ -84,6 +84,85 @@ extension PhotoLibraryView {
         .frame(maxWidth: .infinity)
     }
 
+    /// A filter or an album with nothing in it. A filter is remembered, so the app can open on one: a black page looked
+    /// like lost photos.
+    func empty(_ title: String, showAll: (() -> Void)?) -> some View {
+        VStack(spacing: 6) {
+            Text(String(localized: "“\(title)”里没有照片"))
+                .font(.subheadline)
+                .foregroundStyle(Color.labCream.opacity(0.6))
+            if let showAll {
+                Button(String(localized: "显示全部照片"), action: showAll)
+                    .font(.subheadline.weight(.semibold))
+                    .tint(Color.labRed)
+                    .frame(minHeight: 44)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 320)
+    }
+
+    /// New photos that are not where one looks for them, said beside the camera button: this filter leaves them out (an import
+    /// or a pair made under RAW was nowhere to be seen), or the wall's order puts them far down (an old photo by its date).
+    @ViewBuilder var freshNote: some View {
+        if !fresh.isEmpty, !selecting {
+            let hidden = model.library.count { fresh.contains($0.id) && !(showingSystemPhotos ? $0.assetID != nil : matches($0, filter)) }
+            if hidden > 0 {
+                note(String(localized: "新加入的 \(hidden) 张不在“\(filterTitle)”里"), String(localized: "显示全部")) { filter = "all" }
+            } else if case let down = freshBelow, let first = down.first {
+                note(sort == "shot" ? String(localized: "新加入的 \(down.count) 张按拍摄时间排在后面") : String(localized: "新加入的 \(down.count) 张排在后面"),
+                     String(localized: "去看")) {
+                    going = (first.id, (going?.turn ?? 0) + 1)
+                    let photos = visiblePhotos, at = photos.firstIndex { $0.id == first.id } ?? 0
+                    fresh.subtract(photos[at..<min(at + screenful, photos.count)].map(\.id))     // seen with it; the next ones are still to go to
+                }
+            }
+        }
+    }
+
+    /// The photos in whole rows under the header, the wall at its top (the window's size is without its safe areas).
+    private var screenful: Int {
+        let n = LabLayout.tilesPerRow(level.wrappedValue, width: windowSize.width)
+        return n * max(Int((windowSize.height - 220) * CGFloat(n) / max(windowSize.width, 1)), 1)
+    }
+
+    /// The new photos past the wall's first screen. A copy stands beside its photo, which is being looked at.
+    private var freshBelow: [LibraryPhoto] {
+        guard !showingSystemPhotos, sort != "added" || oldestFirst else { return [] }
+        return visiblePhotos.dropFirst(screenful).filter { fresh.contains($0.id) && $0.variantOf == nil }
+    }
+
+    private func note(_ text: String, _ action: String, _ run: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            Button { withAnimation(.snappy(duration: 0.2), run) } label: {
+                HStack(spacing: 10) {
+                    Text(text)
+                        .foregroundStyle(Color.labCream)
+                        .multilineTextAlignment(.leading)
+                    Text(action).fontWeight(.semibold).foregroundStyle(Color.labRed).fixedSize()
+                }
+                .padding(.leading, 17).padding(.vertical, 8)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            Button { withAnimation(.snappy(duration: 0.2)) { fresh = [] } } label: {
+                Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(Color.labDim)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(String(localized: "关闭"))
+        }
+        .font(.footnote.weight(.medium))
+        .lineLimit(3)
+        .buttonStyle(.plain)
+        .labGlassNote(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: .black.opacity(0.32), radius: 20, y: 8)
+        .accessibilityElement(children: .contain)
+        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+        .padding(EdgeInsets(top: 0, leading: 14, bottom: 6, trailing: sideRail ? 14 : 100))
+        .transition(.opacity)
+        .zIndex(3)
+    }
+
     func busyOverlay(_ text: String) -> some View {
         ZStack {
             Color.black.opacity(0.20).ignoresSafeArea()
@@ -97,21 +176,52 @@ extension PhotoLibraryView {
             }
             .padding(.horizontal, 22)
             .frame(minHeight: 58)
-            .labGlass(in: Capsule())
+            .labGlassNote(in: Capsule())
             .shadow(color: .black.opacity(0.32), radius: 24, y: 10)
         }
     }
 
-    func toast(_ text: String) -> some View {
-        Text(text)
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(Color.labCream)
-            .lineLimit(2)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 17)
-            .frame(minHeight: 40)
-            .labGlass(in: Capsule())
-            .shadow(color: .black.opacity(0.32), radius: 20, y: 8)
-        .allowsHitTesting(false)
+}
+
+/// What the app has to say (`libraryMessage`), for three seconds.
+private struct LibraryNote: ViewModifier {
+    var model: ViewModel
+    var edge: Edge
+    var inset: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: edge == .top ? .top : .bottom) {
+                if let text = model.libraryMessage {
+                    Text(text)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Color.labCream)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 17)
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 40)
+                        .labGlassNote(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .shadow(color: .black.opacity(0.32), radius: 20, y: 8)
+                        .padding(.horizontal, 20)
+                        .padding(edge == .top ? .top : .bottom, inset)
+                        .allowsHitTesting(false)
+                        .transition(.move(edge: edge).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.22), value: model.libraryMessage)
+            .task(id: model.libraryMessage) {
+                guard model.libraryMessage != nil else { return }
+                try? await Task.sleep(for: .seconds(3))
+                if !Task.isCancelled { model.clearLibraryMessage() }        // cancelled: a newer note is up
+            }
+    }
+}
+
+extension View {
+    /// The app's notes over this page: at the foot of the wall, at the head of every page that covers it (a shot the
+    /// camera could not keep was said on the wall behind it).
+    func libraryNote(_ model: ViewModel, at edge: Edge = .top, inset: CGFloat = 66) -> some View {
+        modifier(LibraryNote(model: model, edge: edge, inset: inset))
     }
 }

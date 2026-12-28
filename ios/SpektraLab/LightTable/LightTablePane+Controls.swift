@@ -11,7 +11,7 @@ extension LightTablePane {
     var band: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
-                Text(status).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                Text(status).font(.footnote).foregroundStyle(Color.labDim).lineLimit(1)
                 if undo != nil {
                     Button(String(localized: "撤销")) { undoNow() }
                         .font(.footnote.weight(.semibold))
@@ -52,45 +52,48 @@ extension LightTablePane {
     }
 
     /// The film tray: photos not on the table, newest first. A tap lays one in the middle; a drag lays it where it is
-    /// dropped; the grid at the end picks several at once.
+    /// dropped; the grid beside them picks several at once (at the strip's end it was behind the whole library).
     var tray: some View {
         let onTable = Set(table?.model.order ?? [])
         let waiting = model.library.filter { !onTable.contains($0.id) }
-        return ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 6) {
-                if waiting.isEmpty {
-                    Text(String(localized: "图库里的照片都在台上了")).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
+        return HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 6) {
+                    if waiting.isEmpty {
+                        Text(String(localized: "图库里的照片都在台上了")).font(.caption).foregroundStyle(Color.labDim).padding(.horizontal, 8)
+                    }
+                    ForEach(waiting) { photo in
+                        WallPicture(picture: photo.thumbnail, side: 58)
+                            .frame(width: 58, height: 58)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .contentShape(Rectangle())
+                            .onTapGesture { layDown([photo.id]) }
+                            .draggable(photo.id.uuidString) {
+                                Image(uiImage: photo.picture).resizable().scaledToFit().frame(width: 90)
+                            }
+                            .accessibilityLabel(String(localized: "放上台：\(model.filmName(for: photo.recipe.filmID))"))
+                            .accessibilityAddTraits(.isButton)
+                    }
                 }
-                ForEach(waiting) { photo in
-                    Image(uiImage: photo.thumbnail)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 58, height: 58)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                        .contentShape(Rectangle())
-                        .onTapGesture { layDown([photo.id]) }
-                        .draggable(photo.id.uuidString) {
-                            Image(uiImage: photo.thumbnail).resizable().scaledToFit().frame(width: 90)
-                        }
-                        .accessibilityLabel(String(localized: "放上台：\(model.filmName(for: photo.recipe.filmID))"))
-                }
-                Button { adding = true } label: {
-                    Image(systemName: "square.grid.2x2")
-                        .font(.system(.subheadline, weight: .semibold))
-                        .frame(width: 44, height: 58)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 4))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "多选添加"))
             }
-            .padding(.horizontal, 4)
+            Button { adding = true } label: {
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(.subheadline, weight: .semibold))
+                    .frame(width: 44, height: 58)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 4))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "多选添加"))
         }
+        .padding(.horizontal, 4)
         .frame(height: 62)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     func action(_ title: String, _ symbol: String, lit: Bool = false, _ run: @escaping () -> Void) -> some View {
         Button(action: run) { actionLabel(title, symbol, lit: lit) }.buttonStyle(.plain)
+            .accessibilityRemoveTraits(lit ? [] : .isSelected)      // 完成's checkmark symbol brings it along
+            .accessibilityAddTraits(lit ? .isSelected : [])
     }
 
     func actionLabel(_ title: String, _ symbol: String?, lit: Bool = false) -> some View {
@@ -187,10 +190,14 @@ extension LightTablePane {
         withAnimation(motion) { self.undo = nil }
     }
 
-    func layDown(_ ids: [UUID]) {
+    /// In the middle of the view, or at `place` on the table; nothing chosen after, so the tray stays open for the next.
+    func layDown(_ ids: [UUID], at place: CGPoint? = nil) {
         guard let table else { return }
         undo = nil
-        table.add(ids.filter { !table.model.order.contains($0) })
+        let new = ids.filter { !table.model.order.contains($0) }
+        if table.add(new, at: place) < new.count, count >= LightTable.films { model.libraryMessage = Self.full }
         table.select(nil)
     }
+
+    static var full: String { String(localized: "观片台最多放 \(LightTable.films) 张") }
 }

@@ -18,6 +18,9 @@ SPKLibRawFrameRef _Nullable SPKLibRawDecode(NSData *data, NSString * _Nullable f
                                             NSInteger maxLongEdge, double targetAspect, double scale,
                                             NSInteger *width, NSInteger *height);
 
+/// The size a full decode has, turned upright, from the file's header alone. NO when LibRaw cannot open it.
+BOOL SPKLibRawSize(NSData *data, NSInteger *width, NSInteger *height);
+
 const float * _Nullable SPKLibRawFramePixels(SPKLibRawFrameRef frame);
 void SPKLibRawFrameFree(SPKLibRawFrameRef _Nullable frame);
 

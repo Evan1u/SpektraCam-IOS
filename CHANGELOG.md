@@ -3,6 +3,32 @@
 每个版本更新了什么。安装和下载见 [README](README.md) 与 [Releases](../../releases)。
 What changed in each version. See the [README](README.en.md) and [Releases](../../releases) to install.
 
+## 2.2.5（Build 25）· 2026-12-28
+
+这一版换上了上游正式版 2.5.0 的胶片引擎，底片页的缩放重做，开着片边也能全尺寸导出，还修了很多问题。
+- **引擎**：和上游 SpektraLab 2.5.0 同一套胶片计算，冲洗更快。
+- **底片页**：缩放重做，像系统相册一样跟着手指走，一排 1 / 3 / 5 / 15 张；点开的照片从它的格子里放大出来，往下拉或捏小就回去；长按弹出的预览图，再点一下直接打开。
+- **星级**：给照片打 1–5 星（查看页、长按菜单、多选栏），可以按星级筛选；挑片时可以只留几星以上的。
+- **编辑**：放大照片时，屏幕上的部分按完整清晰度重新冲洗；拖滑杆时画面实时变化；局部调整、水印、修复放大后也能操作。
+- **修复**（取景 › 修复）：可以自动查找灰尘和划痕，新增仿制和涂抹，取样的位置可以自己选。自动查找有时会把电线、树枝也当成划痕，不要的点掉就行。
+- **日期后背**：印的是拍摄那天的日期和这张照片自己的拍摄数据（以前是导入那天）；日期的顺序、大小、亮度可以调，也可以手写。片边上印的是每款胶片真实的边字。
+- **导出**：开着片边也能全尺寸导出（iPhone 17 Pro Max 上 4800 万像素，以前约 3100 万）；预计大小更准，片边和 HDR 都算进去了；导出时切出 App，回来会接着导。
+- **各家相机的 RAW**：松下、奥林巴斯、富士、哈苏、宾得等 RAW 的尺寸不再认错；没有记录白平衡的 RAW（如 Mamiya ZD）又能打开了。
+- **更省存储和内存**：编辑时写入存储的数据减少到几乎没有；照片多的图库占用的内存少了很多。
+- 修复：没开「实验性功能」时，用隐藏胶片冲的照片一打开就变成 Portra 400；刚打开 App 就点开照片，画面可能是一张色卡；半格双拼没用上原图的裁剪和白平衡；来电、手机过热打断相机时没有提示；备份会盖掉另一个图库的备份；还有很多小问题。
+
+This release moves to the film engine of upstream's 2.5.0, rebuilds zooming in the library, exports at full size with the film edge on, and fixes a long list of problems.
+- **Engine**: the same film computation as upstream SpektraLab 2.5.0, developing faster.
+- **Library**: zooming rebuilt to follow the fingers as in Photos, 1 / 3 / 5 / 15 a row; a tapped photo grows out of its tile, and goes back when pulled down or pinched small; tap the picture a long press lifts and it opens at once.
+- **Stars**: rate photos 1–5 (viewer, long-press menu, selection bar) and filter by them; culling can keep only those with so many stars or more.
+- **Editor**: zoomed in, the part on screen is developed at full detail; the picture follows a slider live; local adjustments, watermarks and repair work while zoomed in.
+- **Repair** (Frame › Repair): finds dust and scratches by itself, and adds clone, strokes and a source of your choice. The search sometimes takes wires or twigs for scratches; tap those away.
+- **Date back**: prints the day the photo was taken and its own shooting data (it was the day of import); the date's order, size and brightness can be set, or write your own. The film edge carries each film's real edge print.
+- **Export**: full size with the film edge on (48 MP on an iPhone 17 Pro Max, about 31 MP before); a closer size estimate that counts the film edge and HDR; leave the app during an export and it goes on when you return.
+- **Camera makers' RAW**: Panasonic, Olympus, Fujifilm, Hasselblad, Pentax and other files are no longer taken for the wrong size; files without a recorded white balance (Mamiya ZD) open again.
+- **Lighter on storage and memory**: editing writes next to nothing to storage, and large libraries take far less memory.
+- Fixes: with Experimental features off, a photo on a hidden film turned into Portra 400 when opened; a photo opened right after launch could show a colour chart; half-frame pairs ignored the originals' crop and white balance; no notice when a call or heat interrupted the camera; a backup could overwrite another library's; and many smaller ones.
+
 ## 2.2.4（Build 24）· 2026-12-21
 
 这一版换上了上游最新的开发版引擎，加了一批后期工具，还有一个默认关闭的「实验性功能」开关。

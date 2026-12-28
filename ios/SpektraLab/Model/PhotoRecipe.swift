@@ -65,6 +65,13 @@ struct PhotoRecipe: Codable, Equatable, Sendable {
     /// 修复 (`Edit/Repair.swift`): dust spots healed in the photograph before the film. The photo's own, like its crop:
     /// copying, pasting and saving a look leave them out. nil = none.
     var repairs: [RepairSpot]? = nil
+    /// The date and the data line written by hand for this photo; nil = its own (`PhotoStamp`).
+    var dateStamp: Date? = nil
+    var shootingData: String? = nil
+    /// How every date is written, `DateBackOrder` (nil: year, month, day), its size (nil: 1) and its light in stops (nil: 0).
+    var dateOrder: String? = nil
+    var dateSize: Double? = nil
+    var dateLight: Double? = nil
     /// 自动置位 (the engine's Scene Latitude fit, solved per photo): nil = off, as the Mac app's default (the owner:
     /// the same look as the Mac, sky and all); true = on. Ignored while the manual 场景置位 is on. Not a wire key: a
     /// solve step (`SpektraEngine.solve(placement:)`).
@@ -93,11 +100,21 @@ struct PhotoRecipe: Codable, Equatable, Sendable {
     /// A camera shot's meter (`ViewModel.rollRecipe`): 保高光, the sky held.
     static let shotMeter = "protect_highlights"
 
+    /// To go on another photo: without what is this photograph's own.
+    var look: PhotoRecipe { keepingOwn(of: nil) }
+
+    /// This look on a photo that had `other`: the specks repaired on it, the date and data line written for it stay.
+    func keepingOwn(of other: PhotoRecipe?) -> PhotoRecipe {
+        var r = self
+        (r.repairs, r.dateStamp, r.shootingData) = (other?.repairs, other?.dateStamp, other?.shootingData)
+        return r
+    }
+
     /// The look a newly imported photograph starts with.
     static var standard: PhotoRecipe {
         var defaults: [String: Double] = [:]
         for control in ParamCatalog.all { defaults[control.key] = control.defaultValue }
-        var r = PhotoRecipe(filmStock: StockCatalog.defaultFilm,
+        let r = PhotoRecipe(filmStock: StockCatalog.defaultFilm,
                            printStock: StockCatalog.defaultPaper,
                            params: defaults,
                            filmBorderEnabled: false,
@@ -120,14 +137,16 @@ struct PhotoRecipe: Codable, Equatable, Sendable {
         return merged
     }
 
-    /// The same complete delta every open path uses. `imageAspect` resolves an
+    func isOn(_ toggle: FilmParam) -> Bool { (params[toggle.key] ?? 0) >= 0.5 }
+
+    /// The same complete delta every open path uses. `imageAspect` (and `pair`: it is one) resolves an
     /// automatic gate from *this* photograph, not from whichever photograph
     /// happened to be open when the recipe was copied.
     func engineDelta(filmName: String,
                      frameNumber: Int = 12,
                      imageAspect: CGFloat,
-                     stamp: Date,
-                     shootingData: String,
+                     pair: Bool = false,
+                     stamp: PhotoStamp,
                      cameraEV: Double? = nil) -> [String: ParamValue] {
         var delta = ParamDefaults.delta(film: filmStock, paper: printStock)
         for (key, value) in normalizedParams {
@@ -177,19 +196,22 @@ struct PhotoRecipe: Codable, Equatable, Sendable {
         // The couplers' switch follows their amount, so 0 is a structural bypass.
         delta["dir_couplers_active"] = .bool((params[FilmParam.couplersAmount.key] ?? 1) > 0)
 
-        let gate = FilmGateCatalog.resolve(selection: overscanFormat, imageAspect: imageAspect)
+        let gate = FilmGateCatalog.resolve(selection: overscanFormat, imageAspect: imageAspect, pair: pair)
         // Grain and halation are sized against the frame: the film edge's gate decides it, else the format picker.
         delta["film_format_mm"] = .number(filmBorderEnabled ? gate.longEdgeMM : (filmFormatMM ?? 36))
         delta["overscan_active"] = .bool(filmBorderEnabled)
-        // The pair gate is the engine's half frame, exposed twice.
-        let pair = gate.id == FilmGateCatalog.halfPairID
-        delta["overscan_format"] = .string(pair ? "135_half" : gate.id)
-        delta["overscan_pair"] = .bool(pair && filmBorderEnabled)
+        // The pair gate is the engine's half frame, exposed twice. Without the film edge a date or a leak is a 35 mm
+        // camera's, whatever gate was last chosen (as upstream: a half frame's date would run up the picture).
+        let twice = gate.id == FilmGateCatalog.halfPairID
+        delta["overscan_format"] = .string(twice ? "135_half" : filmBorderEnabled ? gate.id : "135")
+        delta["overscan_pair"] = .bool(twice)
         delta["overscan_mode"] = .string("strip")
         delta["overscan_gate"] = .string("auto")
         delta["overscan_holes"] = .string("white")
         delta["overscan_carrier"] = .string("none")
-        delta["overscan_edge_text"] = .string(edgeText.flatMap { $0.isEmpty ? nil : $0.uppercased() } ?? filmName.uppercased())
+        delta["overscan_edge_text"] = .string(EdgeWords.of(filmStock, name: filmName, on120: gate.on120).map { own in
+            edgeText.flatMap { $0.isEmpty ? nil : $0.uppercased() } ?? own
+        } ?? "")
         delta["antihalation_removed"] = .bool(antihalationRemoved ?? false)
 
         // Black and white (upstream `StockCatalog.silver`): one grain layer on a silver film; on a
@@ -219,27 +241,55 @@ struct PhotoRecipe: Codable, Equatable, Sendable {
         let style = DateBackStyle(rawValue: dateBackStyle) ?? .lcd
         let placement = DateBackPlacement(rawValue: dateBackPlacement) ?? .frame
         let corner = DateBackCorner(rawValue: dateBackCorner) ?? .br
-        let dateActive = dateBackEnabled && gate.supportsDateBack
+        // On the bare picture any shape takes a date (a 35 mm back's); on the film, a gate whose cameras had one.
+        let dateActive = dateBackEnabled && (!filmBorderEnabled || gate.supportsDateBack)
         delta["date_imprint_active"] = .bool(dateActive)
-        delta["date_imprint_text"] = .string(Self.dateStamp(stamp))
-        delta["date_imprint_data_text"] = .string(shootingData)
+        let order = DateBackOrder(rawValue: dateOrder ?? "") ?? .japan
+        delta["date_imprint_text"] = .string(PhotoStamp.text(dateStamp ?? stamp.day, order))
+        // A pair's second hole has its own date; sent for nothing else.
+        if twice { delta["date_imprint_text_b"] = .string(PhotoStamp.text(dateStamp ?? stamp.secondDay ?? stamp.day, order)) }
+        delta["date_imprint_data_text"] = .string(shootingData ?? stamp.data)
         delta["date_imprint_placement"] = .string(filmBorderEnabled ? placement.rawValue : DateBackPlacement.frame.rawValue)
         delta["date_imprint_style"] = .string(style.rawValue)
         delta["date_imprint_corner"] = .string(corner.rawValue)
-        delta["date_imprint_ev"] = .number(3.5)
-        delta["date_imprint_size"] = .number(1)
+        // 5.5: the LED through the base; 3.5, the old engines' base, prints dim.
+        delta["date_imprint_ev"] = .number(min(max(5.5 + (dateLight ?? 0), -2), 8))
+        // Between half frames there is only 1 mm for the data line, which is as large as the date.
+        let narrow = filmBorderEnabled && gate.id.hasPrefix("135_half") && !(shootingData ?? stamp.data).isEmpty
+        delta["date_imprint_size"] = .number(min(max(dateSize ?? 1, 0.4), narrow ? 1 : 3))
         delta["date_imprint_inset_x"] = .number(3)
         delta["date_imprint_inset_y"] = .number(2.4)
         return delta
     }
+}
 
-    static func dateStamp(_ date: Date) -> String {
-        let parts = Calendar(identifier: .gregorian).dateComponents(
-            [.year, .month, .day], from: date)
-        return String(format: "'%02d %02d %02d",
-                      (parts.year ?? 2000) % 100,
-                      parts.month ?? 1,
-                      parts.day ?? 1)
+/// What the date back prints of a photograph itself: the day it was taken (a pair's second picture has its own) and its
+/// exposure, "" when the file does not say.
+struct PhotoStamp: Sendable, Equatable {
+    var day = Date()
+    var secondDay: Date? = nil
+    var data = ""
+
+    /// As a date back writes it: a two-digit year, no leading zeros (as upstream).
+    static func text(_ date: Date, _ order: DateBackOrder = .japan) -> String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        let year = String(format: "'%02d", (parts.year ?? 2000) % 100), month = "\(parts.month ?? 1)", day = "\(parts.day ?? 1)"
+        return switch order {
+        case .japan: "\(year) \(month) \(day)"
+        case .us: "\(month) \(day) \(year)"
+        case .europe: "\(day) \(month) \(year)"
+        }
+    }
+
+    /// The data line: shutter, aperture, ISO and focal length, in what the engine's 5 × 7 face can draw.
+    static func line(shutter t: Double?, aperture f: Double?, iso: Int?, focal mm: Double?) -> String {
+        func short(_ x: Double) -> String { String(format: "%g", (x * 10).rounded() / 10) }
+        var parts: [String] = []
+        if let t, t > 0 { parts.append(t < 0.3 ? "1/\(Int((1 / t).rounded()))" : short(t) + "s") }
+        if let f, f > 0 { parts.append("F" + short(f)) }
+        if let iso, iso > 0 { parts.append("ISO \(iso)") }
+        if let mm, mm > 0 { parts.append("\(Int(mm.rounded()))mm") }
+        return parts.joined(separator: "  ")
     }
 }
 

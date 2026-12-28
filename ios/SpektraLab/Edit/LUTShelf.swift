@@ -22,8 +22,10 @@ final class LUTShelf: ObservableObject {
 
     init(root: URL) {
         folder = root.appendingPathComponent("luts", isDirectory: true)
-        if let data = try? Data(contentsOf: indexURL), let list = try? JSONDecoder().decode([Entry].self, from: data) {
-            entries = list.filter { FileManager.default.fileExists(atPath: file($0.id).path) }
+        if let data = try? Data(contentsOf: indexURL) {
+            if let list = try? JSONDecoder().decode([Entry].self, from: data) {
+                entries = list.filter { FileManager.default.fileExists(atPath: file($0.id).path) }
+            } else { indexURL.keepAside() }
         }
         publish()
     }
@@ -87,7 +89,7 @@ struct LUTPanel: View {
 
     var body: some View {
         ToolScroll {
-            Text(String(localized: "LUT 库 · 点一下用在这张照片上，长按删除")).font(.caption).foregroundStyle(.secondary)
+            Text(String(localized: "LUT 库 · 点一下用在这张照片上，长按删除")).font(.caption).foregroundStyle(Color.labDim)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     Button { importing = true } label: {
@@ -112,7 +114,7 @@ struct LUTPanel: View {
                     ChipRow(title: String(localized: "输入"),
                             options: LUTEncoding.allCases.map { ($0.rawValue, $0.title) },
                             selected: entry.encoding.rawValue) { raw in
-                        if let e = LUTEncoding(rawValue: raw) { shelf.setEncoding(e, of: entry.id); model.setAdjustments(model.adjustments) }
+                        if let e = LUTEncoding(rawValue: raw) { shelf.setEncoding(e, of: entry.id); model.lutChanged(entry.id) }
                     }
                 }
             }
@@ -124,7 +126,9 @@ struct LUTPanel: View {
             defer { if ok { url.stopAccessingSecurityScopedResource() } }
             do {
                 let entry = try shelf.add(url, encoding: .default)
-                set { $0 = LUTReference(id: entry.id, name: entry.name) }
+                // The one this photo already had, back again: at the strength it had.
+                set { $0 = LUTReference(id: entry.id, name: entry.name, intensity: $0?.id == entry.id ? $0?.intensity ?? 100 : 100) }
+                model.lutChanged(entry.id)
             } catch let r as LUTRefusal {
                 refusal = r.line
             } catch {
@@ -134,12 +138,6 @@ struct LUTPanel: View {
         .alert(String(localized: "这个文件用不了"), isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })) {
             Button(String(localized: "好")) {}
         } message: { Text(refusal ?? "") }
-        .confirmationDialog(String(localized: "从 LUT 库删除「\(removing?.name ?? "")」？用过它的照片会显示它不见了，重新导入同一个文件就恢复。"),
-                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-            Button(String(localized: "删除"), role: .destructive) {
-                if let r = removing { shelf.delete(r.id); model.setAdjustments(model.adjustments) }
-            }
-        }
     }
 
     @ViewBuilder private func tile(_ entry: LUTShelf.Entry?) -> some View {
@@ -149,7 +147,7 @@ struct LUTPanel: View {
         } label: {
             VStack(spacing: 2) {
                 Text(entry?.name ?? String(localized: "无")).font(.caption.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
-                if let entry { Text("\(entry.size)³").font(.caption2.monospacedDigit()).foregroundStyle(.secondary) }
+                if let entry { Text("\(entry.size)³").font(.caption2.monospacedDigit()).foregroundStyle(Color.labDim) }
             }
             .padding(.horizontal, 6)
             .frame(minWidth: 56, minHeight: 56)
@@ -157,8 +155,16 @@ struct LUTPanel: View {
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(chosen ? Color.labRed : .clear, lineWidth: 1.5))
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
         .contextMenu {
             if let entry { Button(String(localized: "删除"), role: .destructive) { removing = entry } }
+        }
+        .confirmationDialog(String(localized: "从 LUT 库删除「\(entry?.name ?? "")」？用过它的照片会显示它不见了，重新导入同一个文件就恢复。"),
+                            isPresented: Binding(get: { entry != nil && removing?.id == entry?.id }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible) {
+            Button(String(localized: "删除"), role: .destructive) {
+                if let entry { shelf.delete(entry.id); model.lutChanged(entry.id) }
+            }
         }
     }
 }

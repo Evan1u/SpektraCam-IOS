@@ -75,10 +75,8 @@ final class EditPresetShelf: ObservableObject {
 
     init(root: URL) {
         url = root.appendingPathComponent("edit-presets.json")
-        // An item this build cannot read is dropped from the list but the file is only rewritten on a change.
-        if let data = try? Data(contentsOf: url), let file = try? JSONDecoder().decode(File.self, from: data) {
-            presets = file.presets
-        }
+        guard let data = try? Data(contentsOf: url) else { return }
+        if let file = try? JSONDecoder().decode(File.self, from: data) { presets = file.presets } else { url.keepAside() }
     }
 
     private func store() {
@@ -101,6 +99,7 @@ struct EditPresetPanel: View {
     @State private var name = ""
     @State private var groups: Set<EditPresetGroup> = []
     @State private var renaming: EditPreset?
+    @State private var removing: EditPreset?
     @State private var note: String?
 
     var body: some View {
@@ -108,7 +107,7 @@ struct EditPresetPanel: View {
             Button {
                 groups = Set(EditPresetGroup.allCases.filter { !model.adjustments.isNeutral($0.tool) })
                 name = ""
-                saving = true
+                saving.toggle()
             } label: {
                 Label(String(localized: "把现在的后期存为预设…"), systemImage: "plus")
                     .font(.subheadline.weight(.semibold))
@@ -126,6 +125,7 @@ struct EditPresetPanel: View {
                             .padding(.horizontal, 10).frame(minHeight: 32)
                             .background(on ? Color.labRed.opacity(0.4) : Color.white.opacity(0.08), in: Capsule())
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
                 .foregroundStyle(Color.labCream)
@@ -141,32 +141,41 @@ struct EditPresetPanel: View {
                     .disabled(groups.isEmpty)
                 }
             }
-            ForEach(shelf.presets) { p in
-                Button {
-                    model.setAdjustments(p.applied(to: model.adjustments))
-                    note = String(localized: "已套用「\(p.name)」")
-                } label: {
-                    HStack {
-                        Text(p.name).font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Text(p.groupsLine).font(.caption).foregroundStyle(Color.labCream.opacity(0.6))
-                    }
-                    .padding(.horizontal, 14).frame(minHeight: 44)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.labCream)
-                .contextMenu {
-                    Button(String(localized: "重命名"), systemImage: "pencil") { renaming = p; name = p.name }
-                    Button(String(localized: "删除"), systemImage: "trash", role: .destructive) { shelf.delete(p.id) }
-                }
-            }
+            ForEach(shelf.presets) { row($0) }
             Note(note ?? String(localized: "预设只保存后期里选中的部分（光线、曲线、色彩、LUT），套用时只替换这些，胶片、裁剪、局部和修复都不动。长按预设可以重命名或删除。"))
         }
         .alert(String(localized: "重命名预设"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField(String(localized: "预设名称"), text: $name)
             Button(String(localized: "好")) { if let p = renaming { shelf.rename(p.id, to: name.trimmingCharacters(in: .whitespaces)) } }
             Button(String(localized: "取消"), role: .cancel) {}
+        }
+    }
+
+    private func row(_ p: EditPreset) -> some View {
+        Button {
+            model.setAdjustments(p.applied(to: model.adjustments))
+            let lut = model.adjustments.lut, gone = lut.map { lut in !model.lutShelf.entries.contains { $0.id == lut.id } } ?? false
+            note = gone ? String(localized: "这张照片用的 LUT「\(lut?.name ?? "")」已经不在库里了，重新导入同一个文件就会回来。")
+                : String(localized: "已套用「\(p.name)」")
+        } label: {
+            HStack {
+                Text(p.name).font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(p.groupsLine).font(.caption).foregroundStyle(Color.labCream.opacity(0.6))
+            }
+            .padding(.horizontal, 14).frame(minHeight: 44)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.labCream)
+        .contextMenu {
+            Button(String(localized: "重命名"), systemImage: "pencil") { renaming = p; name = p.name }
+            Button(String(localized: "删除"), systemImage: "trash", role: .destructive) { removing = p }
+        }
+        .confirmationDialog(String(localized: "删除预设「\(p.name)」？用过它的照片不受影响。"),
+                            isPresented: Binding(get: { removing?.id == p.id }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible) {
+            Button(String(localized: "删除"), role: .destructive) { shelf.delete(p.id) }
         }
     }
 }

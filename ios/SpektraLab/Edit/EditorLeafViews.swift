@@ -1,5 +1,5 @@
 //  EditorLeafViews.swift — small views that each read one thing (texture, state, names, undo), so a render or a
-//  slider tick redraws them and not the editor page; and `MetalCanvas`, the engine's MTKView. Split out of ContentView.swift (2026-12-03).
+//  slider tick redraws them and not the editor page. Split out of ContentView.swift (2026-12-03).
 
 import SwiftUI
 import PhotosUI
@@ -7,21 +7,28 @@ import MetalKit
 import UIKit
 import UniformTypeIdentifiers
 
-// MARK: - the engine's canvas
-
-/// The engine's texture, drawn. `MTKView` is paused with an explicit
-/// `draw()`: the app draws when a render lands, not sixty times a second.
-// MARK: - small views that each read one thing, so the editor page is not redrawn for it
-
-/// The canvas: reads the rendered texture, rebuilt on each render (MTLTexture is not Hashable; the engine's progress
-/// id tells SwiftUI the picture changed).
+/// The canvas: only it reads the rendered texture. One view for every render — made anew each time, it took the fingers off
+/// whatever they were dragging over the picture.
 struct CanvasLayer: View {
     var model: ViewModel
     let zoom: CGFloat
     let pan: CGSize
     var body: some View {
-        MetalCanvas(renderer: model.renderer, texture: model.renderedTexture, zoom: zoom, pan: pan)
-            .id(model.renderIdentity)
+        MetalCanvas(renderer: model.renderer, texture: model.renderedTexture, develop: model.renderIdentity, zoom: zoom, pan: pan)
+    }
+}
+
+/// Zoomed in, the part on screen is being developed from the full-size photo, and it takes more than a moment.
+struct DetailNote: View {
+    var model: ViewModel
+    var body: some View {
+        if model.editor.detailing {
+            Label { Text(String(localized: "正在显影细节…")) } icon: { ProgressView().controlSize(.mini).tint(Color.labCream) }
+                .font(.system(.caption2, weight: .medium)).foregroundStyle(Color.labCream.opacity(0.8))
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Color.black.opacity(0.35), in: Capsule())
+                .transition(.opacity)
+        }
     }
 }
 
@@ -35,7 +42,7 @@ struct LookCapsuleText: View {
                 .foregroundStyle(Color.labCream)
             Text(model.editor.noFilm ? String(localized: "原图，不经过胶片") : model.currentPaperName)
                 .font(.system(.caption2, weight: .medium))
-                .foregroundStyle(Color.secondary.opacity(0.78))
+                .foregroundStyle(Color.labDim)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.editor.noFilm ? String(localized: "无胶片，原图")
@@ -70,35 +77,45 @@ struct FilmCardText: View {
     }
 }
 
-/// Reading / rendering, from `state`, which flips on every render.
+/// Reading / rendering / exporting, once it takes more than a moment: a preview's render does not, and a held slider makes
+/// ten of them a second.
 struct BusyBadge: View {
     var model: ViewModel
+    var reading = false
+    @State private var shown = false
     var body: some View {
-        if model.state == .rendering || model.state == .importing || model.exporting {
-            HStack(spacing: 7) {
-                ProgressView()
-                    .controlSize(.mini)
-                Text(model.state == .importing ? String(localized: "读取中") : String(localized: "渲染中"))
-                    .font(.caption2.weight(.medium))
+        let busy = reading || model.state == .rendering || model.state == .importing || model.exporting
+        ZStack(alignment: .top) {
+            Color.clear
+            if busy, shown {
+                HStack(spacing: 7) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(reading || model.state == .importing ? String(localized: "读取中") : String(localized: "渲染中"))
+                        .font(.caption2.weight(.medium))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .labGlassNote(in: Capsule())
+                .padding(.top, 12)
+                .transition(.opacity)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .labGlass(in: Capsule())
-            .padding(.top, 12)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .transition(.opacity)
+        }
+        .task(id: busy) {
+            shown = false
+            guard busy, (try? await Task.sleep(for: .milliseconds(400))) != nil else { return }
+            shown = true
         }
     }
 }
 
-/// Undo / redo, off while a render or export runs.
+/// Undo / redo, off while an export runs.
 struct UndoButtons: View {
     var model: ViewModel
     var body: some View {
-        let busy = model.state == .rendering || model.state == .importing || model.exporting
         HStack(spacing: 0) {
-            button("arrow.uturn.backward", String(localized: "撤销"), model.canUndo && !busy) { model.undo() }
-            button("arrow.uturn.forward", String(localized: "重做"), model.canRedo && !busy) { model.redo() }
+            button("arrow.uturn.backward", String(localized: "撤销"), model.canUndo && !model.exporting) { model.undo() }
+            button("arrow.uturn.forward", String(localized: "重做"), model.canRedo && !model.exporting) { model.redo() }
         }
     }
     private func button(_ symbol: String, _ label: String, _ enabled: Bool, action: @escaping () -> Void) -> some View {

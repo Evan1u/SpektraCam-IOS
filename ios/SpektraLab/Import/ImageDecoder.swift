@@ -40,15 +40,23 @@ enum ImageDecoder {
         .highQualityDownsample: true,
     ])
 
+    /// What of a picture is drawn: its long edge, the shape it is cut to, and a part of that alone.
+    private typealias Drawn = (maxLongEdge: Int?, targetAspect: CGFloat?, part: ((CIImage) -> CIImage)?)
+
     /// Decodes `data`, scaled to `maxLongEdge` (nil = full size) and, with `targetAspect` (width / height), cut to
-    /// that shape about the centre before scaling.
+    /// that shape about the centre before scaling. `part`: only what it makes of that picture is drawn, its lower left
+    /// corner at zero. (Core Image's decodes alone: LibRaw's has to be decoded whole.)
     static func decode(data: Data, maxLongEdge: Int?, typeHint: UTType? = nil,
-                       targetAspect: CGFloat? = nil) throws -> DecodedFrame {
-        let size = (maxLongEdge, targetAspect)
+                       targetAspect: CGFloat? = nil, part: ((CIImage) -> CIImage)? = nil) throws -> DecodedFrame {
+        let drawn: Drawn = (maxLongEdge, targetAspect, part)
+        func byLibRaw(_ hint: UTType?, _ identifier: String?) throws -> DecodedFrame {
+            guard part == nil else { throw DecodeError.unreadable("no part of a LibRaw decode") }
+            return try libRaw(data, hint: hint, identifier: identifier, maxLongEdge: maxLongEdge, targetAspect: targetAspect)
+        }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
             // ImageIO does not even open some RAWs (old Kodak, Mamiya…).
             if typeHint?.conforms(to: .rawImage) == true {
-                return try libRaw(data, hint: typeHint, identifier: typeHint?.identifier, maxLongEdge: size.0, targetAspect: size.1)
+                return try byLibRaw(typeHint, typeHint?.identifier)
             }
             throw DecodeError.unreadable("not an image this system recognises")
         }
@@ -63,21 +71,21 @@ enum ImageDecoder {
         var guessFailed: Error?
 
         if saidRAW || guessedRAW {
-            if let frame = try? coreImageRAW(data, source: source, identifier: identifier, size: size) {
+            if let frame = try? coreImageRAW(data, identifier: identifier, drawn: drawn) {
                 return frame
             }
             do {
-                return try libRaw(data, hint: hint, identifier: identifier, maxLongEdge: size.0, targetAspect: size.1)
+                return try byLibRaw(hint, identifier)
             } catch {
                 guard guessedRAW else { throw error }
                 guessFailed = error      // a TIFF can carry a maker name too: try it as a picture
             }
         }
         if let image = CIImage(data: data, options: [.applyOrientationProperty: true]) {
-            return try pixels(from: image, maxLongEdge: size.0, targetAspect: size.1)
+            return try pixels(from: image, drawn: drawn)
         }
         if isTIFF(data), guessFailed == nil {
-            do { return try libRaw(data, hint: hint, identifier: identifier, maxLongEdge: size.0, targetAspect: size.1) } catch {
+            do { return try byLibRaw(hint, identifier) } catch {
                 throw DecodeError.unreadable("Core Image could not decode this TIFF; \(error.localizedDescription)")
             }
         }
@@ -89,8 +97,8 @@ enum ImageDecoder {
 
     /// Core Image's RAW develop, or nil (→ LibRaw) when it has none, gives a preview-sized frame (iOS 27 answers a
     /// NEF with its 160 × 120 thumbnail) or develops to black (iOS 27, X-T30 II compressed RAF).
-    private static func coreImageRAW(_ data: Data, source: CGImageSource, identifier: String?,
-                                     size: (Int?, CGFloat?)) throws -> DecodedFrame? {
+    private static func coreImageRAW(_ data: Data, identifier: String?,
+                                     drawn: Drawn) throws -> DecodedFrame? {
 #if DEBUG
         if ProcessInfo.processInfo.environment["SPEKTRAFILM_FORCE_LIBRAW"] == "1" { return nil }
 #endif
@@ -98,12 +106,9 @@ enum ImageDecoder {
         guard let image = SPKDecodeRAWImage(data, identifier) else { return nil }
         let extent = image.extent
         guard !extent.isInfinite, !extent.isEmpty else { return nil }
-        // Half the declared long edge allows a 2× reduced develop; never under 1024 px, where iOS also reports the
-        // thumbnail's size as the file's.
-        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let declared = max((props?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0,
-                           (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0)
-        guard max(extent.width, extent.height) >= max(1024, declared / 2) else {
+        // Half the file's long edge allows a 2× reduced develop; never under 1024 px, a thumbnail.
+        let declared = ExportWriter.pixelSize(of: data).map { max($0.width, $0.height) } ?? 0
+        guard max(extent.width, extent.height) >= max(1024, CGFloat(declared) / 2) else {
             NSLog("SpektraLab Core Image RAW returned %dx%d; using LibRaw", Int(extent.width), Int(extent.height))
             return nil
         }
@@ -111,7 +116,7 @@ enum ImageDecoder {
             NSLog("SpektraLab Core Image RAW returned black; using LibRaw")
             return nil
         }
-        return try pixels(from: image, maxLongEdge: size.0, targetAspect: size.1)
+        return try pixels(from: image, drawn: drawn)
     }
 
     /// LibRaw's develop, scaled by Core Image's exposure so both decoders agree (upstream's `--scale`): the file's
@@ -139,24 +144,20 @@ enum ImageDecoder {
         return DecodedFrame(pixels: FloatRGBPixels(libraw: frame), width: width, height: height)
     }
 
-    /// Renders `image` into the engine's frame: cut to `targetAspect`, scaled to `maxLongEdge`, float linear ProPhoto.
-    private static func pixels(from image: CIImage, maxLongEdge: Int?, targetAspect: CGFloat?) throws -> DecodedFrame {
+    /// Renders `image`, as much of it as is `drawn`, into the engine's frame: float linear ProPhoto.
+    private static func pixels(from image: CIImage, drawn: Drawn) throws -> DecodedFrame {
         guard let space = linearProPhoto else { throw DecodeError.unreadable("linear ProPhoto RGB is unavailable") }
         var image = image
         guard !image.extent.isInfinite, !image.extent.isEmpty else { throw DecodeError.emptyImage }
-        if let targetAspect {
+        if let targetAspect = drawn.targetAspect {
             let e = image.extent
             let box = centerCrop(width: Int(e.width.rounded()), height: Int(e.height.rounded()), targetAspect: targetAspect)
             image = image.cropped(to: CGRect(x: e.minX + CGFloat(box.x), y: e.minY + CGFloat(box.y),
                                              width: CGFloat(box.width), height: CGFloat(box.height)))
         }
-        let long = max(image.extent.width, image.extent.height)
-        if let maxLongEdge, long > CGFloat(maxLongEdge) {
-            let k = CGFloat(maxLongEdge) / long
-            image = image.transformed(by: CGAffineTransform(scaleX: k, y: k))
-        }
-        let e = image.extent.integral
-        let width = Int(e.width), height = Int(e.height)
+        image = image.noLonger(than: drawn.maxLongEdge ?? .max)
+        if let part = drawn.part { image = part(image) }
+        let width = Int(image.extent.width), height = Int(image.extent.height)
         guard width > 0, height > 0 else { throw DecodeError.emptyImage }
         guard width * height <= maxPixels else { throw DecodeError.tooLarge(pixels: width * height) }
 
@@ -164,9 +165,9 @@ enum ImageDecoder {
         var rgba = [Float](repeating: 0, count: width * height * 4)
         var rgb = [Float](repeating: 0, count: width * height * 3)
         rgba.withUnsafeMutableBytes { rgba in
-            context.render(image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)),
-                           toBitmap: rgba.baseAddress!, rowBytes: width * 16,
-                           bounds: CGRect(x: 0, y: 0, width: width, height: height), format: .RGBAf, colorSpace: space)
+            GPUWork.run {
+                context.render(image, toBitmap: rgba.baseAddress!, rowBytes: width * 16, bounds: image.extent, format: .RGBAf, colorSpace: space)
+            }
             rgb.withUnsafeMutableBytes { rgb in
                 var from = vImage_Buffer(data: rgba.baseAddress, height: vImagePixelCount(height),
                                          width: vImagePixelCount(width), rowBytes: width * 16)
@@ -226,9 +227,11 @@ enum ImageDecoder {
         let w = Int(e.width), h = Int(e.height)
         guard w > 0, h > 0 else { return nil }
         var px = [Float](repeating: 0, count: w * h * 4)
-        CIContext(options: [.cacheIntermediates: false]).render(
-            apple.transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y)),
-            toBitmap: &px, rowBytes: w * 16, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBAf, colorSpace: space)
+        let placed = apple.transformed(by: CGAffineTransform(translationX: -e.origin.x, y: -e.origin.y))
+        GPUWork.run {
+            CIContext(options: [.cacheIntermediates: false]).render(
+                placed, toBitmap: &px, rowBytes: w * 16, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBAf, colorSpace: space)
+        }
         func logAverage(_ count: Int, _ at: (Int) -> (Float, Float)) -> Double {
             var sum = 0.0
             for i in 0..<count { let (r, g) = at(i); sum += log2(max(0.288 * Double(r) + 0.712 * Double(g), 1e-5)) }
@@ -245,9 +248,11 @@ enum ImageDecoder {
         guard let average = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: image,
                                      kCIInputExtentKey: CIVector(cgRect: image.extent)])?.outputImage else { return false }
         var px = [Float](repeating: 0, count: 4)
-        CIContext(options: [.cacheIntermediates: false])
-            .render(average, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-                    format: .RGBAf, colorSpace: nil)
+        GPUWork.run {
+            CIContext(options: [.cacheIntermediates: false])
+                .render(average, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                        format: .RGBAf, colorSpace: nil)
+        }
         return max(px[0], px[1], px[2]) < 0.0005
     }
 }

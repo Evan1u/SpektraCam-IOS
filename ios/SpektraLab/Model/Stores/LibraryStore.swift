@@ -49,6 +49,9 @@ final class LibraryStore {
     /// Files that did not come in, one line each (name: why), shown in an alert after the import.
     var importFailures: ViewModel.ImportFailures?
 
+    /// Why the library's lists could not be written, until one goes through again.
+    var unsaved: String?
+
     /// The wall's reminder: waiting shots and their size, nil when there are none or it is snoozed.
     /// Bumped by a snooze: the reminder reads UserDefaults, which Observation does not see.
     var cullSnoozes = 0

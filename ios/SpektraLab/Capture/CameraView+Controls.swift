@@ -28,8 +28,12 @@ extension CameraView {
         }
     }
 
-    @ViewBuilder
     func proSliderBare(_ c: ProControl) -> some View {
+        proTrack(c).accessibilityLabel(tr(c.rawValue)).accessibilityValue(proValue(c))
+    }
+
+    @ViewBuilder
+    private func proTrack(_ c: ProControl) -> some View {
         switch c {
         case .exposure:
             Slider(value: Binding(get: { Double(status.bias) },
@@ -128,7 +132,7 @@ extension CameraView {
                             Image(systemName: "star.fill").font(.system(size: 8))
                                 .foregroundStyle(Color.labRed)
                                 .padding(2).background(Color.labInk, in: Circle())
-                                .offset(x: 3, y: -3)
+                                .offset(x: -2, y: 2)      // inside the tile: the loaded one's frame and the shelf's edge cut it
                         }
                 } else {
                     Image(systemName: "wand.and.stars").font(.system(.callout, weight: .medium))
@@ -177,7 +181,7 @@ extension CameraView {
             } else {
                 Text(rollSubtitle)
                     .font(.system(.caption2, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.labDim)
             }
     }
     }
@@ -186,7 +190,10 @@ extension CameraView {
     var currentCombination: SavedRecipe? {
         if roll.hasPrefix("recipe:") { return model.savedRecipes.first { $0.roll == roll } }
         guard let look = model.rollRecipe(roll, paper: rollPaper) else { return nil }
-        return model.savedRecipes.first { $0.recipe.filmStock == look.filmStock && $0.recipe.printStock == look.printStock }
+        // Only a plain combination: a recipe with settings of its own is another look, whatever its film and paper.
+        return model.savedRecipes.first {
+            $0.recipe.filmStock == look.filmStock && $0.recipe.printStock == look.printStock && model.isPlainCombination($0)
+        }
     }
 
     /// One tap keeps the film + paper on now as a favourite combination (first on the shelf); on a favourite, takes
@@ -195,7 +202,7 @@ extension CameraView {
         let saved = currentCombination
         return Button {
             if let saved {
-                model.deleteRecipe(saved.id)
+                if model.isPlainCombination(saved) { model.deleteRecipe(saved.id) } else { unstarring = saved }
             } else if let look = model.rollRecipe(roll, paper: rollPaper) {
                 roll = model.saveCombination(look, named: "").roll
             }
@@ -208,6 +215,14 @@ extension CameraView {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(saved != nil ? String(localized: "取消收藏这个组合") : String(localized: "收藏这个胶卷和相纸的组合"))
+        .confirmationDialog(String(localized: "删除配方「\(unstarring?.name ?? "")」？"),
+                            isPresented: Binding(get: { unstarring != nil }, set: { if !$0 { unstarring = nil } }),
+                            titleVisibility: .visible, presenting: unstarring) { recipe in
+            Button(String(localized: "删除"), role: .destructive) { model.deleteRecipe(recipe.id) }
+            Button(String(localized: "取消"), role: .cancel) {}
+        } message: { _ in
+            Text(String(localized: "它除了胶片和相纸还存着自己的参数，删掉就找不回来了。"))
+        }
     }
 
     func canister<V: View>(id: String, on: Bool, @ViewBuilder face: () -> V) -> some View {
@@ -231,8 +246,8 @@ extension CameraView {
     /// The last shot: back to the library on a tap, open or delete it on a long press.
     var lastShotButton: some View {
         ZStack {
-            if let last {
-                Image(uiImage: last).resizable().scaledToFill()
+            if let lastPicture {
+                WallPicture(picture: lastPicture, side: 48)
             } else {
                 EmptyFilmMark()
             }
@@ -245,6 +260,7 @@ extension CameraView {
             if shot > 0 {
                 Text("\(shot)")
                     .font(.system(.caption2, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.black)
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(Color.labRed, in: Capsule())
                     .offset(x: 6, y: -6)
@@ -261,6 +277,7 @@ extension CameraView {
                     .offset(y: 14)
             }
         }
+        .contentShape(Rectangle())
         // Back to the library, shot or not (the tab bar's camera returns to 底片).
         .onTapGesture { leave() }
         // Long press: the last shot in the library — open it in the editor, or delete it.
@@ -270,11 +287,24 @@ extension CameraView {
                     leave()
                     Task { @MainActor in await model.openLibraryPhoto(latest.id) }
                 } label: { Label(String(localized: "打开编辑"), systemImage: "slider.horizontal.3") }
-                Button(role: .destructive) { deletingLast = true } label: { Label(String(localized: "删除刚拍的这张"), systemImage: "trash") }
+                if lastPicture != nil {         // the corner shows it: an older shot is not deleted unseen
+                    Button(role: .destructive) { deletingLast = true } label: { Label(String(localized: "删除刚拍的这张"), systemImage: "trash") }
+                }
             }
             Button { leave() } label: { Label(String(localized: "回到图库"), systemImage: "photo.stack") }
         }
-        .accessibilityLabel(String(localized: "回到图库"))
+        .confirmationDialog(String(localized: "删除刚拍的这张？"), isPresented: $deletingLast, titleVisibility: .visible) {
+            Button(String(localized: "删除"), role: .destructive) {
+                if let latest = latestShot {
+                    model.trashPhotos([latest.id])
+                    if shot > 0 { shot -= 1 }
+                }
+            }
+        } message: {
+            Text(String(localized: "这张会移到底片的“最近删除”，\(ViewModel.trashKeepDays) 天内可以恢复；已经存进“照片”或冲洗好的成片不受影响。"))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(model.developPending > 0 ? String(localized: "回到照片墙，冲洗中 \(model.developPending) 张") : String(localized: "回到照片墙"))
     }
 
@@ -363,14 +393,16 @@ extension CameraView {
         let settings = videoSettings
         Task {
             let turn = await camera.recordingTurn()
-            Self.recorder.start(look: look, settings: settings, turn: turn)
+            if recordingSince != nil { Self.recorder.start(look: look, settings: settings, turn: turn) }      // not stopped again already
         }
     }
 
     func stopVideo() {
         recordingSince = nil
+        let task = UIApplication.shared.beginBackgroundTask(withName: "video")      // the app may be on its way out
         Task {
             let saved = await Self.recorder.finish()
+            UIApplication.shared.endBackgroundTask(task)
             withAnimation { videoNote = saved ? String(localized: "视频已存到“照片”") : String(localized: "视频没有录下来") }
             try? await Task.sleep(for: .seconds(2.5))
             withAnimation { videoNote = nil }
@@ -407,7 +439,8 @@ extension CameraView {
                 .background(Color.white.opacity(bare ? 0 : 0.14), in: Circle())   // flat, as Camera's: no glass
         }
         .buttonStyle(.plain)
-        .disabled(camera.frontLens == nil)
+        .disabled(camera.frontLens == nil || recordingSince != nil)      // the other camera's frames do not fit the file under way
+        .opacity(recordingSince != nil ? 0.35 : 1)
         .accessibilityLabel(String(localized: "切换前后摄像头"))
     }
 
@@ -548,6 +581,8 @@ extension CameraView {
                     .minimumScaleFactor(0.5)
                 let r = proRuler(proControl)
                 TickScrubber(value: r.0, range: r.1, tick: r.2, major: r.3, spacing: r.4, feedback: haptics)
+                    .accessibilityLabel(tr(proControl.rawValue))
+                    .accessibilityValue(cardValue(proControl))
                     .id(proControl)
             } else {
                 Capsule().fill(Color.white.opacity(0.35)).frame(width: 36, height: 5)

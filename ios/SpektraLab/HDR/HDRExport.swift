@@ -21,8 +21,9 @@ enum HDRExport {
         return s
     }
 
-    nonisolated static func attachment(for image: CGImage, curve: HDRSessionCurve) -> HDRGainMap.Attachment? {
-        let s = subsample(width: image.width, height: image.height, freeBytes: Int(os_proc_available_memory()))
+    /// `scaledDown`: the map's scale-down where `image` is only tiles of the print (the size estimate).
+    nonisolated static func attachment(for image: CGImage, curve: HDRSessionCurve, scaledDown: Int? = nil) -> HDRGainMap.Attachment? {
+        let s = scaledDown ?? subsample(width: image.width, height: image.height, freeBytes: Int(os_proc_available_memory()))
         let w = max(1, image.width / s), h = max(1, image.height / s)
         guard let space = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) else { return nil }
         var px = [Float](repeating: 0, count: w * h * 4)

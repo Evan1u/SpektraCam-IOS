@@ -28,7 +28,7 @@ LIBRAW = Path(os.environ.get("SPEKTRALAB_LIBRAW_SOURCE", REPO / "build/deps/LibR
 
 APP = "SpektraLab"
 IOS_MIN = "18.0"
-VERSION, BUILD = "2.2.4", "24"
+VERSION, BUILD = "2.2.5", "25"
 
 BUNDLE_ID = os.environ.get("SPEKTRAFILM_BUNDLE_ID") or "io.github.hlyu3.spektracam"
 TEAM_ID = os.environ.get("SPEKTRAFILM_TEAM_ID", "")
@@ -144,7 +144,9 @@ def quote(v):
 
 # ---- build settings -----------------------------------------------------------------------------------------------
 
-DEBUG = {"SWIFT_OPTIMIZATION_LEVEL": "-Onone", "DEBUG_INFORMATION_FORMAT": "dwarf", "ENABLE_TESTABILITY": "YES",
+DEBUG = {"SWIFT_OPTIMIZATION_LEVEL": "-O",              # the build on the owner's phone: at -Onone a mask or a crop takes seconds
+         "SWIFT_COMPILATION_MODE": "wholemodule",       # file by file, -O leaves callers of a changed `some View` stale: a crash at launch
+         "DEBUG_INFORMATION_FORMAT": "dwarf", "ENABLE_TESTABILITY": "YES",
          "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "DEBUG", "ENABLE_DEBUG_DYLIB": "NO",
          "GCC_OPTIMIZATION_LEVEL": "2",                 # the engine's C++ at -O0 is far too slow even to debug
          "ONLY_ACTIVE_ARCH": "YES", "CODE_SIGNING_ALLOWED": "YES", "OTHER_CODE_SIGN_FLAGS": "--deep"}

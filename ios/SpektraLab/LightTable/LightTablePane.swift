@@ -32,8 +32,6 @@ struct LightTablePane: View {
     @AppStorage("SpektraLab.lightTableLoupe") var loupeMag = 3.0
     @State var lampOn = true
     @State var showing = false
-    /// The film a long press opened full screen (nil: the slide show from the first).
-    @State var showingFrom: UUID?
     @State var largeDevelops: LargeDevelops?
     /// The film tray: the library's photos not on the table, along the bottom, to tap or drag onto it.
     @State var trayOpen = false
@@ -60,6 +58,7 @@ struct LightTablePane: View {
         // The tab bar is covered by `MainTabs` (black over it), not hidden: hiding it re-laid the page out under the
         // finger, which dropped the big lens a moment after it opened and left the table stuck until the finger lifted.
         .onChange(of: immersive) { _, on in model.lightTableImmersive = on }
+        .libraryNote(model)
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
         // Open while shown; off screen the background develops stop at once (the engine is the editor's), the table
@@ -74,7 +73,7 @@ struct LightTablePane: View {
         .sheet(isPresented: $exporting) {
             LightTableExportSheet(model: model, table: table)
                 .presentationDetents([.medium])
-                .labSheetBackground()
+                .presentationBackground(Color.labInk)      // over the lit pad glass turns grey, and its grey notes with it
         }
         .onChange(of: glow) { _, _ in applyGlow() }
         .onChange(of: printSize) { _, on in
@@ -89,8 +88,14 @@ struct LightTablePane: View {
             if loupeMode, let t = table { t.loupe(at: t.loupeCentre) }      // redrawn at the new power
         }
         .onChange(of: model.library.map(\.id)) { _, _ in table?.sync(model.lightTableFrames) }
+        // Shots developed or looks pasted meanwhile: their films are read again, and the large develops go on.
+        .onChange(of: model.engineIdle) { _, idle in
+            guard idle, active, let table else { return }
+            table.sync(model.lightTableFrames)
+            sharpen(table)
+        }
         .fullScreenCover(isPresented: $showing) {
-            LightTableSlideShow(model: model, ids: table?.model.order ?? [], start: showingFrom)
+            LightTableSlideShow(model: model, ids: table?.model.order ?? [])
         }
         .sheet(isPresented: $adding) {
             LightTableAddSheet(model: model, onTable: Set(table?.model.order ?? []),
@@ -100,8 +105,8 @@ struct LightTablePane: View {
 
     func open() {
         if let table {
-            // Still open (back within 30 s): only the develops restart. Closed: reopen (it watches memory again).
-            if tableClosed { table.reopen(model.lightTableFrames); tableClosed = false }
+            table.reopen(model.lightTableFrames)      // looks may have changed even within the 30 s it stays open
+            tableClosed = false
             sharpen(table)
             return
         }
@@ -129,13 +134,13 @@ struct LightTablePane: View {
         }
     }
 
-    /// Every film gets its large develop (3072 px), made one at a time in the background and kept on disk: the
-    /// table's films first, then the tray's, so a film dragged on is sharp as it lands (it was soft, then sharpened
-    /// a moment later). The table and its loupe read it rather than the 900 px thumbnail.
+    /// The large develops (3072 px) made one at a time in the background and kept on disk: the table's films first, then
+    /// the tray's newest, so a film dragged on is sharp as it lands (it was soft, then sharpened a moment later). Not the
+    /// whole library: 3000 photos are half an hour of the GPU and 9 GB. The table and its loupe read them rather than
+    /// the 900 px thumbnail.
     func sharpen(_ c: LightTableController) {
         let onTable = c.model.order
-        let rest = model.lightTableFrames.map(\.id).filter { !onTable.contains($0) }
-        largeDevelops?.want(ordered: onTable + rest)
+        largeDevelops?.want(ordered: onTable + model.library.lazy.map(\.id).filter { !onTable.contains($0) }.prefix(40))
     }
 
     // MARK: top bar
@@ -151,7 +156,7 @@ struct LightTablePane: View {
                 Button { if let close { close() } else { dismiss() } } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.left").font(.system(.callout, weight: .semibold))
-                        Text(String(localized: "底片")).font(.system(.subheadline, weight: .semibold))
+                        Text(String(localized: "底片")).font(.system(.subheadline, weight: .semibold)).lineLimit(1).fixedSize()
                     }
                     .foregroundStyle(Color.labCream)
                     .padding(.leading, 12).padding(.trailing, 16)
@@ -162,7 +167,12 @@ struct LightTablePane: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "返回底片"))
                 Spacer()
-                Text(String(localized: "观片台")).font(.headline)
+                // Gives way to the loupe's powers where both do not fit.
+                ViewThatFits(in: .horizontal) {
+                    Text(String(localized: "观片台")).font(.headline).lineLimit(1).fixedSize()
+                    Color.clear.frame(width: 0, height: 0)
+                }
+                .layoutPriority(1)
                 Spacer()
             }
             if loupeMode {
@@ -175,12 +185,13 @@ struct LightTablePane: View {
                                 .background(loupeMag == m ? Color.labCream : Color.clear, in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(loupeMag == m ? .isSelected : [])
                     }
                 }
                 .padding(2)
                 .labGlass(in: Capsule())
             }
-            Button { showingFrom = nil; showing = true } label: {
+            Button { showing = true } label: {
                 Image(systemName: "play.rectangle").font(.system(.callout, weight: .semibold)).frame(width: 40, height: 44)
             }
             .disabled(count == 0)
@@ -232,6 +243,7 @@ struct LightTablePane: View {
         }
         .foregroundStyle(Color.labCream)
         .padding(.horizontal, 8)
+        .padding(.top, 3)       // the folded Duo's screen has no inset at its top
     }
 
     // MARK: the table
@@ -239,7 +251,7 @@ struct LightTablePane: View {
     @ViewBuilder var tableArea: some View {
         if let table {
             ZStack(alignment: .top) {
-                LightTableView(controller: table, inset: .init(top: 10, left: 10, bottom: 10, right: 10)) { view in
+                LightTableView(controller: table, inset: .init(top: 10, left: 10, bottom: 10, right: 10), asleep: !active) { view in
                     view.ringColor = LightTableMetalView.ringWhite
                     LightTableGestures.attach(to: view, loupeMode: { loupeMode })
                     // This app: with the loupe tool on, a long press is the immersive loupe (upstream has no long press).
@@ -268,8 +280,7 @@ struct LightTablePane: View {
                 .dropDestination(for: String.self) { items, location in
                     let ids = items.compactMap(UUID.init(uuidString:))
                     guard !ids.isEmpty else { return false }
-                    undo = nil
-                    table.add(ids.filter { !table.model.order.contains($0) }, at: table.viewport.toWorld(location))
+                    layDown(ids, at: table.viewport.toWorld(location))
                     return true
                 }
                 if table.model.order.isEmpty && !trayOpen {
@@ -277,7 +288,7 @@ struct LightTablePane: View {
                         Label(String(localized: "从图库添加"), systemImage: "plus")
                             .font(.system(.subheadline, weight: .semibold))
                             .padding(.horizontal, 20).frame(height: 46)
-                            .labGlass(in: Capsule())
+                            .labGlassTint(.black.opacity(0.75), in: Capsule())     // clear glass on the lit pad: cream on light grey
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.labCream)
@@ -299,7 +310,7 @@ struct LightTablePane: View {
                     Text(angle)
                         .font(.system(.footnote, weight: .semibold)).monospacedDigit()
                         .padding(.horizontal, 11).frame(height: 28)
-                        .labGlass(in: Capsule())
+                        .labGlassNote(in: Capsule())
                         .padding(.top, 12)
                         .allowsHitTesting(false)
                 }

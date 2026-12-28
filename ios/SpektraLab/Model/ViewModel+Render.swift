@@ -15,24 +15,24 @@ extension ViewModel {
     // MARK: - the render loop
 
 
-    /// Ask for a render. It runs when the current one is done and the user
-    /// has stopped moving.
+    /// Asks for a render of the look as it is when the engine is free: one at a time, and the newest look next, so a held
+    /// slider shows every picture there is time to make.
     func scheduleRender() {
         guard !exporting else { return }
         needsRender = true
         guard !engineLent else { return }       // the film grid has the session; its hand-back reopens and renders
-        guard !renderInFlight else { return }
-        // `@MainActor` on the closure: `Task { ... }` is `@Sendable` by
-        // default, and a closure that captures a `MainActor`-isolated
-        // `ViewModel` is not Sendable unless the closure says where it
-        // runs. Without this, Swift 6's strict concurrency rejects it.
-        renderTask = Task { @MainActor [weak self] in
-            // A short settle, so a drag does not render on every frame. The
-            // preview is a reprint of a cached negative — fast — but not free.
-            try? await Task.sleep(nanoseconds: 90_000_000)
+        guard !renderInFlight, renderTask == nil else { return }
+        renderTask = Task { @MainActor [weak self] in       // after the event that asked: all of its changes in one
             guard !Task.isCancelled else { return }
+            self?.renderTask = nil
             await self?.renderNow()
         }
+    }
+
+    /// No render that waits to begin will.
+    func cancelRender() {
+        renderTask?.cancel()
+        renderTask = nil
     }
 
     /// Render now, one at a time.
@@ -61,8 +61,9 @@ extension ViewModel {
 
         state = .rendering
 
+        let dirty = paramsDirty
+        paramsDirty = false             // sent with this render; a change made while it runs is not
         do {
-            let dirty = paramsDirty
             let changed = currentEngineDelta()
             let place = currentRecipe.placesAutomatically
             let layer2 = recipe.finishActive ? Layer2Renderer.shared : nil
@@ -103,10 +104,14 @@ extension ViewModel {
                 return PreviewFrame(texture: r.texture, source: nil, width: r.width, height: r.height,
                                     elapsedMs: r.elapsedMs, progressID: r.progressID)
             }
-            if dirty { paramsDirty = false }
             layer2Source = result.source
+            editor.develops += 1
             show(result.texture)
-            refreshHDR()
+            if plain == nil, let frame, frame.width > 0, frame.height > 0 {
+                editor.printScale = CGSize(width: Double(result.width) / Double(frame.width),
+                                           height: Double(result.height) / Double(frame.height))
+            }
+            if !needsRender { refreshHDR() }        // a slider still moving: its last picture's
             renderIdentity = result.progressID.isEmpty
                 ? UUID().uuidString
                 : result.progressID
@@ -121,16 +126,17 @@ extension ViewModel {
             // `renderedTexture` nil, and every slider disabled with no
             // explanation.
             NSLog("SpektraLab render: FAILED %@", error.localizedDescription)
-            state = .failed(error.localizedDescription)
-            statusText = String(localized: "渲染失败：\(error.localizedDescription)")
+            if dirty { paramsDirty = true }
+            let why = words(error)
+            state = .failed(why)
+            statusText = String(localized: "渲染失败：\(why)")
         }
     }
 
     /// The file written off the main actor.
     nonisolated static func write(_ image: CGImage, options: ExportOptions, source: Data?,
-
-                                          gainMap: HDRGainMap.Attachment?, name: String?) async throws -> URL {
-        try ExportWriter.write(image, options: options, sourceData: source, gainMap: gainMap, name: name)
+                                  gainMap: HDRGainMap.Attachment?, name: String?) async throws -> URL {
+        try GPUWork.run { try ExportWriter.write(image, options: options, sourceData: source, gainMap: gainMap, name: name) }
     }
 
     // MARK: - Enable HDR
@@ -202,9 +208,11 @@ extension ViewModel {
 
     var previewAdjustments: Adjustments { adjustments }
 
-    /// The print's newest texture; the canvas takes it unless the original is held up.
-    func show(_ texture: MTLTexture?) {
+    /// The print's newest texture; the canvas takes it unless the original is held up. `detail`: the zoom's, through the
+    /// same 后期; without it an older one goes.
+    func show(_ texture: MTLTexture?, detail: CanvasRenderer.Detail? = nil) {
         printTexture = texture
+        if detail != nil || renderer?.detail?.of != texture.map(ObjectIdentifier.init) { renderer?.setDetail(detail) }
         guard !showingOriginal else { return }
         renderer?.setTexture(texture)
         renderedTexture = texture
@@ -234,47 +242,40 @@ extension ViewModel {
         }
     }
 
-    /// The imported file as the system decodes it, sRGB, long edge 2048.
-    /// shortcut: decoded on the main thread at first press (a hitch on big RAWs); move off-main if it bothers.
-    func makeOriginalTexture() -> MTLTexture? {
+    /// The imported file as the system decodes it, through the crop, long edge 2048.
+    @concurrent nonisolated static func originalTexture(_ data: Data, hint: UTType?, crop: FrameCrop, device: MTLDevice) async -> sending MTLTexture? {
         func fail(_ why: String) -> MTLTexture? { NSLog("SpektraLab original: FAILED %@", why); return nil }
-        guard let originalData else { return fail("no original data") }
-        guard let device = renderer?.device else { return fail("no canvas device") }
-        guard let space = Layer2Renderer.previewSpace as CGColorSpace? else { return fail("no colour space") }
+        let space = Layer2Renderer.previewSpace
         // ImageIO's quick thumbnail first; a RAW it cannot develop (nil, its tiny embedded preview, or black — a RAW
         // shared in from another app's camera showed nothing) goes the way 无胶片 does: Core Image, then LibRaw.
-        let quick = CGImageSourceCreateWithData(originalData as CFData, nil).flatMap { src in
+        let quick = CGImageSourceCreateWithData(data as CFData, nil).flatMap { src in
             CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                                          kCGImageSourceCreateThumbnailWithTransform: true,
                                                          kCGImageSourceThumbnailMaxPixelSize: 2048] as CFDictionary)
         }
-        let isRAW = originalTypeHint?.conforms(to: .rawImage) == true
+        let isRAW = hint?.conforms(to: .rawImage) == true
         let usable = quick.flatMap { q -> CGImage? in
             guard isRAW else { return q }
             return max(q.width, q.height) >= 1024 && !ImageDecoder.isBlack(CIImage(cgImage: q)) ? q : nil
         }
         let picture: CGImage
         if let usable {
-            guard let cut = crop.isIdentity ? usable : crop.render(usable, space: space) else { return fail("no crop") }
+            guard let cut = crop.isIdentity ? usable : GPUWork.run({ crop.render(usable, space: space) }) else { return fail("no crop") }
             picture = cut
         } else {
             NSLog("SpektraLab original: ImageIO gave %@, developing it instead", quick == nil ? "nothing" : "a preview")
             do {
-                picture = try Self.plainPicture(originalData, maxLongEdge: 2048, crop: crop.isIdentity ? nil : crop,
-                                                space: space, typeHint: originalTypeHint)
+                picture = try plainPicture(data, maxLongEdge: 2048, crop: crop, space: space, typeHint: hint)
             } catch { return fail("develop: \(error)") }
         }
-        guard let image = Optional(picture),
-              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-                                      bytesPerRow: image.width * 4, space: space,
+        let (w, h) = (picture.width, picture.height)
+        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return fail("no bitmap context") }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: image.width,
-                                                         height: image.height, mipmapped: false)
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
         guard let bytes = context.data, let texture = device.makeTexture(descriptor: d) else { return fail("no texture") }
-        texture.replace(region: MTLRegionMake2D(0, 0, image.width, image.height), mipmapLevel: 0,
-                        withBytes: bytes, bytesPerRow: image.width * 4)
-        NSLog("SpektraLab original: texture %dx%d", image.width, image.height)
+        texture.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: bytes, bytesPerRow: w * 4)
+        NSLog("SpektraLab original: texture %dx%d", w, h)
         return texture
     }
 }

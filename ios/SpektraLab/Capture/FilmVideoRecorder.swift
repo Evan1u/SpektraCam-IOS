@@ -64,7 +64,11 @@ final class FilmVideoRecorder: @unchecked Sendable {
             if writer.canAdd(audio) { writer.add(audio); audioInput = audio }
         }
         if !started {
-            guard writer.startWriting() else { NSLog("SpektraLab video: %@", "\(String(describing: writer.error))"); return }
+            guard writer.startWriting() else {
+                NSLog("SpektraLab video: %@", "\(String(describing: writer.error))")
+                self.writer = nil      // a second `startWriting` on a failed writer raises
+                return
+            }
             writer.startSession(atSourceTime: time)
             started = true
         }

@@ -30,6 +30,8 @@ struct LibraryPhoto: Identifiable {
     /// A double exposure: the two photos and how they were laid and lit.
     var double: DoubleSpec? = nil
     var favorite = false
+    /// 星级: 1…5, 0 for none.
+    var rating = 0
     /// Shot with the app's camera.
     var captured = false
     /// 1…36, for the film edge.
@@ -40,6 +42,7 @@ struct LibraryPhoto: Identifiable {
     var exportedAt: Date? = nil
     /// When it was taken (EXIF or the asset's date); nil until `fillCaptureDates` reads it.
     var capturedAt: Date? = nil
+    var takenAt: Date { capturedAt ?? createdAt }
     /// "name|size|mtime" of the file it was imported from: the same file is skipped while this photo is here.
     var importedFrom: String? = nil
     /// 相机测光: EV between the linear decode and the camera's own develop of the file (`ensureCameraEV`).
@@ -77,6 +80,7 @@ struct LibraryManifestEntry: Codable {
     var pair: PairSpec? = nil
     var double: DoubleSpec? = nil
     var favorite: Bool? = nil
+    var rating: Int? = nil
     var captured: Bool? = nil
     var frameNumber: Int? = nil
     var assetID: String? = nil
@@ -94,19 +98,21 @@ struct LibraryManifestEntry: Codable {
 enum LibraryThumbnail {
     static let maxPixel: CGFloat = 900
 
-    /// An upright thumbnail of an image file through ImageIO (no engine), with the file's own pixel size.
-    static func from(data: Data, maxPixel: CGFloat = maxPixel) -> (UIImage, Int, Int)? {
+    /// An upright thumbnail of an image file through ImageIO (no engine).
+    static func from(data: Data, maxPixel: CGFloat = maxPixel) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                        kCGImageSourceCreateThumbnailWithTransform: true,
                        kCGImageSourceShouldCacheImmediately: true,
                        kCGImageSourceThumbnailMaxPixelSize: Int(maxPixel)] as CFDictionary
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
-                ?? CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        return (UIImage(cgImage: image),
-                facts?[kCGImagePropertyPixelWidth] as? Int ?? image.width,
-                facts?[kCGImagePropertyPixelHeight] as? Int ?? image.height)
+        return (CGImageSourceCreateThumbnailAtIndex(source, 0, options) ?? CGImageSourceCreateImageAtIndex(source, 0, nil))
+            .map { UIImage(cgImage: $0) }
+    }
+
+    /// No picture of the photograph: none, a RAW's tiny preview (Mamiya MEF's 192 × 144) or a black one (Kodak DCR).
+    static func isPoor(_ image: UIImage?) -> Bool {
+        guard let image else { return true }
+        return max(image.size.width, image.size.height) < 600 || image.cgImage.map { ImageDecoder.isBlack(CIImage(cgImage: $0)) } == true
     }
 
     /// The picture at most `maxPixel` on its long edge, on black.
@@ -119,20 +125,24 @@ enum LibraryThumbnail {
         }
     }
 
-    static func saveJPEG(_ image: UIImage, to url: URL) throws {
-        guard let data = image.jpegData(compressionQuality: 0.86) else {
+    /// Returns the picture as read back from the file: what the library holds must not be a bitmap (2 MB a photo; an
+    /// import or a paste over hundreds kept them all).
+    @discardableResult
+    static func saveJPEG(_ image: UIImage, to url: URL) throws -> UIImage {
+        // A 10-bit picture's own thumbnail (a pair, an exported HEIF brought back) may not go into a JPEG as it is.
+        guard let data = image.jpegData(compressionQuality: 0.86)
+                ?? image.cgImage.flatMap({ downscale($0).jpegData(compressionQuality: 0.86) }) else {
             throw DecodeError.unreadable(String(localized: "缩略图无法编码"))
         }
         try data.write(to: url, options: .atomic)
+        return UIImage(contentsOfFile: url.path) ?? image
     }
 
     /// A grey tile with a photo symbol, for a file no thumbnail could be made of.
-    static func placeholder() -> UIImage {
-        draw(CGSize(width: 600, height: 600), ground: UIColor(white: 0.1, alpha: 1)) { box in
-            let side = box.width * 0.24
-            UIImage(systemName: "photo")?.withTintColor(.white.withAlphaComponent(0.28), renderingMode: .alwaysOriginal)
-                .draw(in: CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side))
-        }
+    static let placeholder = draw(CGSize(width: 600, height: 600), ground: UIColor(white: 0.1, alpha: 1)) { box in
+        let side = box.width * 0.24
+        UIImage(systemName: "photo")?.withTintColor(.white.withAlphaComponent(0.28), renderingMode: .alwaysOriginal)
+            .draw(in: CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side))
     }
 
     /// An opaque 1×-scale image of `size`, filled with `ground`, then `content`.
@@ -146,5 +156,14 @@ enum LibraryThumbnail {
             context.fill(box)
             content(box)
         }
+    }
+}
+
+extension URL {
+    /// A copy of a list this build cannot read, beside it: the next save would write a shorter one over it.
+    func keepAside() {
+        let name = "\(deletingPathExtension().lastPathComponent)-unreadable-\(Int(Date().timeIntervalSince1970)).json"
+        try? FileManager.default.copyItem(at: self, to: deletingLastPathComponent().appendingPathComponent(name))
+        NSLog("SpektraLab library: %@ unreadable, kept as %@", lastPathComponent, name)
     }
 }

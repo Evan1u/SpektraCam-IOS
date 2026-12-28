@@ -380,11 +380,10 @@ final class LightTableRenderer: @unchecked Sendable {
     // MARK: textures
 
     /// A private, mipmapped texture made from pixels in a shared buffer (RGBA, 8 bits, tightly
-    /// packed by `bytesPerRow`): blitted in, its mips made on the GPU. The command buffer is
-    /// committed here and nothing waits for it — anything later on this queue reads the texture
-    /// after it is written. `done` is called once the GPU has let go of the buffer.
+    /// packed by `bytesPerRow`): blitted in, its mips made on the GPU, and waited for — one the GPU
+    /// did not write would lie on the table black.
     func texture(from buffer: MTLBuffer, width: Int, height: Int, bytesPerRow: Int, format: MTLPixelFormat = .rgba8Unorm,
-                 mipmapped: Bool = true, debugName: String? = nil, done: (@Sendable () -> Void)? = nil) -> MTLTexture? {
+                 mipmapped: Bool = true, debugName: String? = nil) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: mipmapped)
         d.usage = [.shaderRead]
         d.storageMode = .private
@@ -396,9 +395,9 @@ final class LightTableRenderer: @unchecked Sendable {
                   destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
         if mipmapped { blit.generateMipmaps(for: t) }
         blit.endEncoding()
-        cb.addCompletedHandler { _ in _ = buffer; done?() }
         cb.commit()
-        return t
+        cb.waitUntilCompleted()
+        return cb.status == .completed ? t : nil
     }
 
     /// The scale's numbers, 1 to 29 (`figuresTexture`): each set whole by the system face, weight

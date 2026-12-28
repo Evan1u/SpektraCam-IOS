@@ -35,44 +35,6 @@ extension ViewModel {
         neutralNote = String(localized: "已校正：") + SceneBalance.describe(next)
     }
 
-    // MARK: - 修复 (取景 › 修复, `Edit/Repair.swift`)
-
-    /// The spot size for the next tap, a fraction of the shown picture's long edge.
-    static let repairSizeKey = "SpektraLab.repairSize"
-    var repairSize: Double {
-        get { UserDefaults.standard.object(forKey: Self.repairSizeKey) as? Double ?? 0.015 }
-        set { UserDefaults.standard.set(newValue, forKey: Self.repairSizeKey) }
-    }
-
-    var repairRefusal: String? {
-        if recipe.noFilm == true { return String(localized: "无胶片时不能用：先选一款胶片。") }
-        if filmBorderEnabled { return String(localized: "开着片边时不能用：先关掉片边，修好后再打开。") }
-        if originalData == nil { return String(localized: "照片还在载入。") }
-        if (recipe.repairs?.count ?? 0) >= Repairs.maxSpots { return String(localized: "已经到 \(Repairs.maxSpots) 个修复点了。") }
-        return nil
-    }
-
-    /// A tap at `n` (normalised, top-left) of the picture shown: a spot there, its patch chosen on the whole photograph.
-    func addRepair(at n: CGPoint) {
-        if let why = repairRefusal { repairNote = why; pickingRepair = false; return }
-        guard (0...1).contains(n.x), (0...1).contains(n.y), let data = originalData else { repairNote = String(localized: "请点在照片上。"); return }
-        let hint = originalTypeHint, cache = editingPhotoID.map(previewFrameURL)
-        let crop = self.crop ?? FrameCrop(), size = repairSize, others = recipe.repairs ?? []
-        let generation = sourceGeneration
-        Task {
-            guard let spot = try? await Task.detached(priority: .userInitiated, operation: { () throws -> RepairSpot in
-                let whole = try Self.previewFrame(data: data, typeHint: hint, cache: cache)
-                let source = CGSize(width: whole.width, height: whole.height)
-                let p = crop.sourcePoint(shown: n, source: source)
-                let radius = size * crop.shownLongEdge(source: source) / Double(max(whole.width, whole.height))
-                let spot = RepairSpot(centre: MaskPoint(Double(p.x), Double(p.y)), radius: radius)
-                return Repairs.choosingShift(spot, others: others, on: whole)
-            }).value, generation == sourceGeneration else { return }
-            edit { $0.repairs = ($0.repairs ?? []) + [spot] }
-            repairNote = String(localized: "已修复 \(recipe.repairs?.count ?? 0) 处") + (spot.shift == nil ? String(localized: "（附近没找到相似的地方，用周围的颜色填平）") : "")
-        }
-    }
-
     /// Forget the copied look (the wall's banner ✕ and the photo menus' 清除).
     func clearClipboard() {
         clipboardRecipe = nil
@@ -96,17 +58,13 @@ extension ViewModel {
     /// Give these photos a look (a pasted or saved recipe) and refresh their thumbnails. `groups`: only those parts
     /// of it (a paste, 选择性复制); nil = the whole look (a saved recipe).
     func applyRecipe(_ recipe: PhotoRecipe, to ids: Set<UUID>, groups: Set<RecipeGroup>? = nil) async {
-        let targets = library.filter {
-            ids.contains($0.id) && $0.id != recipeSourcePhotoID
-        }
+        let targets = library.filter { ids.contains($0.id) }
         guard !targets.isEmpty else { return }
-        libraryBusy = String(localized: "正在粘贴配方 0/\(targets.count)")
-        var failed = 0
-        for (offset, target) in targets.enumerated() {
-            libraryBusy = String(localized: "正在粘贴配方 \(offset + 1)/\(targets.count)")
+        // All of them have the look at once, whatever becomes of the app while they are developed.
+        for target in targets {
             guard let index = library.firstIndex(where: { $0.id == target.id }) else { continue }
             var look = groups.map { normalized(RecipeGroup.merge(recipe, onto: target.recipe, groups: $0)) } ?? recipe
-            look.repairs = target.recipe.repairs
+            look = look.keepingOwn(of: target.recipe)
             // A camera shot keeps its own exposure compensation (the viewfinder drag): it belongs to the shot, not the look.
             if target.captured {
                 let key = FilmParam.exposureCompensation.key
@@ -114,17 +72,25 @@ extension ViewModel {
             }
             library[index].recipe = look
             library[index].isEdited = true
+        }
+        note(undeveloped: targets.map(\.id))
+        saveLibraryManifest()
+        var failed = 0
+        for (offset, target) in targets.enumerated() {
+            libraryBusy = String(localized: "正在粘贴配方 \(offset + 1)/\(targets.count)")
+            guard let photo = library.first(where: { $0.id == target.id }) else { continue }
             do {
-                let image = try await renderThumbnail(for: library[index], recipe: look)
+                let image = try await renderThumbnail(for: photo, recipe: photo.recipe)
+                let saved = Result { try LibraryThumbnail.saveJPEG(image, to: thumbnailURL(for: target.id)) }
                 // Looked up again: a photo coming in during the render (a share, a shot) moves every index.
-                if let now = library.firstIndex(where: { $0.id == target.id }) { library[now].thumbnail = image }
-                try LibraryThumbnail.saveJPEG(image, to: thumbnailURL(for: target.id))
+                if let now = library.firstIndex(where: { $0.id == target.id }) { library[now].thumbnail = (try? saved.get()) ?? image }
+                _ = try saved.get()
+                note(undeveloped: [target.id], false)
             } catch {
                 failed += 1
             }
             await Task.yield()
         }
-        saveLibraryManifest()
         libraryBusy = nil
         libraryMessage = failed == 0
             ? String(localized: "已把配方套用到 \(targets.count) 张照片")
@@ -153,8 +119,11 @@ extension ViewModel {
     func developImportThumbnails() async {
         let ids = thumbnailsToDevelop
         thumbnailsToDevelop = []
+        note(undeveloped: ids)
         for (i, id) in ids.enumerated() {
             guard let photo = library.first(where: { $0.id == id }) else { continue }
+            // The engine's one session is the open photo's (files shared into the app meanwhile): once it is closed.
+            guard editingPhotoID == nil, editor.openingPhotoID == nil else { queueDevelop(id); continue }
             libraryBusy = String(localized: "正在生成缩略图 \(i + 1)/\(ids.count)")
             await refreshThumbnail(for: id, recipe: photo.recipe)
         }
@@ -166,26 +135,29 @@ extension ViewModel {
         let previousBusy = libraryBusy
         libraryBusy = String(localized: "正在更新缩略图…")
         defer { libraryBusy = previousBusy }
-        guard let image = try? await renderThumbnail(for: library[index], recipe: recipe) else { return }
+        let photo = library[index]
+        guard let image = try? await renderThumbnail(for: photo, recipe: recipe), unchanged(photo) else { return }
         guard let current = library.firstIndex(where: { $0.id == id }) else { return }
-        library[current].thumbnail = image
-        try? LibraryThumbnail.saveJPEG(image, to: thumbnailURL(for: id))
+        library[current].thumbnail = (try? LibraryThumbnail.saveJPEG(image, to: thumbnailURL(for: id))) ?? image
+        note(undeveloped: [id], false)
         saveLibraryManifest()
     }
 
-    /// Render one wall-sized print through the real engine. `preview_long_edge`
-    /// is set to the thumbnail size, so this is a lookup-sized render rather
-    /// than a full live-tier one per photo.
+    /// The engine is free for the background's develops. They give way the moment a photo starts opening
+    /// (`libraryBusy`): the editor waited behind a queue of 3072 px develops (the light table's) and spun for a long time.
+    var engineIdle: Bool {
+        editingPhotoID == nil && !exporting && !batchExporting && developPending == 0 && libraryBusy == nil
+    }
+
     /// One photo developed at `longEdge` px through the engine with its look, crop and 后期: the light table's
     /// slide show. Nil while the editor or an export holds the engine.
     func slideImage(for id: UUID, longEdge: Int = 2048) async -> UIImage? {
-        // Background develops give way the moment a photo starts opening (`libraryBusy`): the editor waited behind
-        // a queue of 3072 px develops (the light table's) and spun for a long time.
-        guard editingPhotoID == nil, !exporting, !batchExporting, developPending == 0, libraryBusy == nil,
-              let photo = library.first(where: { $0.id == id }) else { return nil }
+        guard engineIdle, let photo = library.first(where: { $0.id == id }) else { return nil }
         return try? await renderThumbnail(for: photo, recipe: photo.recipe, longEdge: longEdge)
     }
 
+    /// Render one wall-sized print through the real engine. `preview_long_edge` is set to the thumbnail size, so this is
+    /// a lookup-sized render rather than a full live-tier one per photo. `longEdge` is the print's, a crop's too.
     func renderThumbnail(for photo: LibraryPhoto, recipe: PhotoRecipe, longEdge: Int = 900, timed: Bool = false) async throws -> UIImage {
         let t0 = CACurrentMediaTime()
         func lap(_ what: String) { if timed { NSLog("SpektraLab timing develop: %@ at %.0f ms", what, (CACurrentMediaTime() - t0) * 1000) } }
@@ -194,35 +166,38 @@ extension ViewModel {
         defer { editor.thumbnailRenders -= 1 }
         let data = try await originalData(for: photo)
         let hintID = photo.typeIdentifier
-        let photoCrop = photo.crop
-        let sceneGains = recipe.sceneBalance, repairs = recipe.repairs
+        let photoCrop = photo.crop, aspect = photo.sourceAspect
+        let hint = hintID.flatMap(UTType.init)
+        let marks = watermarkShelf.resolved(recipe.watermarks)
         if recipe.noFilm == true {
-            var image = try await Task.detached(priority: .userInitiated) {
-                try Self.plainPicture(data, maxLongEdge: longEdge, crop: photoCrop, space: Layer2Renderer.previewSpace,
-                                      typeHint: hintID.flatMap(UTType.init))
+            return try await Task.detached(priority: .userInitiated) {
+                let edge = photoCrop?.sourceEdge(leaving: longEdge, aspect: aspect) ?? longEdge
+                return try Self.finished(Self.plainPicture(data, maxLongEdge: edge, crop: photoCrop, space: Layer2Renderer.previewSpace,
+                                                           typeHint: hint), recipe: recipe, marks: marks, longEdge: longEdge)
             }.value
-            if recipe.finishActive, let layer2 = Layer2Renderer.shared {
-                image = try layer2.image(try layer2.source(image), recipe.adjustments ?? Adjustments(),
-                                         locals: recipe.finishLocals, space: Layer2Renderer.previewSpace)
-            }
-            image = Watermark.composite(image, watermarkShelf.resolved(recipe.watermarks))
-            return longEdge > 900 ? UIImage(cgImage: image) : LibraryThumbnail.downscale(image)
         }
-        let decoded = try await Task.detached(priority: .userInitiated) {
-            try ImageDecoder.decode(data: data,
-                                    maxLongEdge: max(1400, longEdge * 5 / 4),
-                                    typeHint: hintID.flatMap(UTType.init)).healed(repairs).applying(photoCrop).balanced(sceneGains)
-        }.value
-        lap("decoded \(decoded.width)x\(decoded.height)")
-        let sourceAspect = photoCrop == nil ? CGFloat(photo.sourceAspect)
-            : CGFloat(decoded.width) / CGFloat(max(decoded.height, 1))
-        let gate = FilmGateCatalog.resolve(selection: recipe.overscanFormat,
-                                           imageAspect: sourceAspect)
+        let selection = recipe.overscanFormat, edged = recipe.filmBorderEnabled, pair = photo.pair != nil
         let orientation = FilmStripOrientation(rawValue: recipe.stripOrientation) ?? .automatic
-        let framed = (recipe.filmBorderEnabled
-            ? decoded.centerCropped(toTargetAspect: orientation.targetAspect(for: gate,
-                                                                            sourceAspect: sourceAspect))
-            : decoded).burned(Watermark.film(watermarkShelf.resolved(recipe.watermarks))).exposedLocally(recipe.filmLocals)
+        let (framed, sourceAspect) = try await Task.detached(priority: .userInitiated) {
+            // What the crop leaves is as long as a whole photo's: only it is drawn. Repairs are placed on all of it, and
+            // LibRaw draws no parts: the whole then, up to 4096.
+            let wanted = max(1400, longEdge * 5 / 4)
+            let edge = photoCrop?.sourceEdge(leaving: wanted, aspect: aspect) ?? wanted
+            var cut: DecodedFrame
+            if let photoCrop, !photoCrop.isIdentity, recipe.repairs == nil,
+               let piece = try? ImageDecoder.decode(data: data, maxLongEdge: edge, typeHint: hint, part: { photoCrop.applied(to: $0) }) {
+                cut = piece
+            } else {
+                cut = try ImageDecoder.decode(data: data, maxLongEdge: min(edge, max(wanted, 4096)), typeHint: hint)
+                    .healed(recipe.repairs).applying(photoCrop)
+            }
+            cut = cut.balanced(recipe.sceneBalance)
+            let aspect = CGFloat(cut.width) / CGFloat(max(cut.height, 1))
+            let gate = FilmGateCatalog.resolve(selection: selection, imageAspect: aspect, pair: pair)
+            return ((edged ? cut.centerCropped(toTargetAspect: orientation.targetAspect(for: gate, sourceAspect: aspect)) : cut)
+                .burned(Watermark.film(marks)).exposedLocally(recipe.filmLocals), aspect)
+        }.value
+        lap("decoded \(framed.width)x\(framed.height)")
         var cameraEV = photo.cameraEV
         if cameraEV == nil, recipe.exposureMethod == "camera" {
             cameraEV = await Task.detached(priority: .userInitiated) {
@@ -236,14 +211,16 @@ extension ViewModel {
         var delta = recipe.engineDelta(filmName: filmName(for: recipe.filmStock),
                                        frameNumber: photo.frameNumber ?? 12,
                                        imageAspect: sourceAspect,
-                                       stamp: photo.createdAt,
-                                       shootingData: "1/125  F2.8  ISO 400  50mm",
+                                       pair: pair,
+                                       stamp: recipe.dateBackEnabled ? await stamp(of: photo, data: data) : PhotoStamp(),
                                        cameraEV: cameraEV)
         delta[ParamDefaults.productDefaultsKey] = .bool(true)
         delta["preview_long_edge"] = .number(Double(longEdge))
         let openDelta = delta
         let place = recipe.placesAutomatically
         let bitmap = try await engine.perform {
+            // A large develop leaves 460 MB of buffers in the pool; the next one makes them again in some 50 ms.
+            defer { if longEdge > 900 { engine.trimPool() } }
             try framed.pixels.withUnsafeBufferPointer { buffer in
                 guard let base = buffer.baseAddress else {
                     throw EngineError.failed(status: -1, message: String(localized: "解码结果为空"))
@@ -257,12 +234,20 @@ extension ViewModel {
             return try engine.renderBitmap(tier: "live", reprint: false)
         }
         lap("engine rendered")
-        var picture = bitmap.cgImage
+        return try await Task.detached(priority: .userInitiated) {
+            try Self.finished(bitmap.cgImage, recipe: recipe, marks: Watermark.finished(marks), longEdge: longEdge)
+        }.value
+    }
+
+    /// A print of the wall's through 后期 and the marks laid over it.
+    nonisolated private static func finished(_ print: CGImage, recipe: PhotoRecipe, marks: [(WatermarkPlacement, CGImage)],
+                                             longEdge: Int) throws -> UIImage {
+        var picture = print
         if recipe.finishActive, let layer2 = Layer2Renderer.shared {
-            picture = try layer2.image(try layer2.source(bitmap.cgImage), recipe.adjustments ?? Adjustments(),
+            picture = try layer2.image(layer2.source(print), recipe.adjustments ?? Adjustments(),
                                        locals: recipe.finishLocals, space: Layer2Renderer.previewSpace)
         }
-        picture = Watermark.composite(picture, Watermark.finished(watermarkShelf.resolved(recipe.watermarks)))
+        picture = Watermark.composite(picture, marks)
         return longEdge > 900 ? UIImage(cgImage: picture) : LibraryThumbnail.downscale(picture)
     }
 
@@ -271,6 +256,7 @@ extension ViewModel {
     func loadFrame(_ decoded: DecodedFrame) async throws {
         guard let engine else { throw EngineError.failed(status: -1, message: String(localized: "引擎没有启动")) }
         frame = decoded
+        editor.printScale = nil                 // the new frame's own, once it is drawn
         sourceSize = CGSize(width: decoded.width, height: decoded.height)
 
         // Open with the current stocks and parameters, so the first preview

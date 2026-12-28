@@ -20,37 +20,38 @@ extension DecodedFrame {
     nonisolated func exposedLocally(_ layers: [LocalAdjustment]) -> DecodedFrame {
         guard !layers.isEmpty, width > 0, height > 0 else { return self }
         let (w, h) = (width, height)
-        // Textured parts at a small size, sampled nearest.
+        // Textured parts at a small size, read between their pixels (nearest was steps of 8 px in a 48 MP export).
         let long = max(w, h), small = min(1, 1024 / Double(long))
         let tw = max(1, Int(Double(w) * small)), th = max(1, Int(Double(h) * small))
-        var textures: [String: [Float]] = [:]
-        for l in layers {
-            for (i, q) in l.mask.enumerated() {
+        // Everything the pixels ask for, once: `mask` builds an array each time it is read.
+        let masks = layers.map(\.mask)
+        var sky: [Float]?
+        let textures = masks.map { parts in
+            parts.map { q -> [Float] in
                 switch q.kind {
-                case .brush:
-                    textures["\(l.id)-\(i)"] = BrushMasks.raster(q.strokes, width: tw, height: th).map { Float($0) / 255 }
+                case .brush: return BrushMasks.raster(q.strokes, width: tw, height: th).map { Float($0) / 255 }
                 case .sky:
-                    if textures["sky"] == nil { textures["sky"] = SkyMask.find(rgba: encodedRGBA(width: tw, height: th), width: tw, height: th) }
-                default: break
+                    let found = sky ?? SkyMask.find(rgba: encodedRGBA(width: tw, height: th), width: tw, height: th)
+                    sky = found
+                    return found
+                default: return []
                 }
             }
         }
-        nonisolated(unsafe) let tex = textures
         pixels.withUnsafeBufferPointer { buf in
             guard let base = buf.baseAddress else { return }
             nonisolated(unsafe) let p = UnsafeMutablePointer(mutating: base)
             DispatchQueue.concurrentPerform(iterations: h) { y in
                 let fy = (Double(y) + 0.5) / Double(h)
-                let ty = min(th - 1, Int(fy * Double(th)))
-                var q = p + y * w * 3
-                for x in 0..<w {
-                    let fx = (Double(x) + 0.5) / Double(w)
-                    let tx = min(tw - 1, Int(fx * Double(tw)))
-                    let luma = pow(max(0, 0.2126 * Double(q[0]) + 0.7152 * Double(q[1]) + 0.0722 * Double(q[2])), 1 / 2.2)
-                    var stops = 0.0
-                    for l in layers {
-                        var m = 0.0
-                        for (i, part) in l.mask.enumerated() {
+                let ty = min(max(fy * Double(th) - 0.5, 0), Double(th - 1)), top = Int(ty), vy = Float(ty - Double(top))
+                let below = min(top + 1, th - 1) * tw, row = top * tw
+                var gains = [Double](repeating: 0, count: w)        // this row's stops
+                for (l, parts) in masks.enumerated() {
+                    var m = [Double](repeating: 0, count: w)
+                    for (i, part) in parts.enumerated() {
+                        let texture = textures[l][i]
+                        for x in 0..<w {
+                            let fx = (Double(x) + 0.5) / Double(w)
                             var c: Double
                             switch part.kind {
                             case .linear:
@@ -62,24 +63,31 @@ extension DecodedFrame {
                                 let f = min(max(part.feather, 0.01), 1)
                                 c = 1 - SceneMask.smoothstep(1 - f, 1, (rx * rx + ry * ry).squareRoot())
                             case .luminance:
+                                let q = p + (y * w + x) * 3
+                                let luma = pow(max(0, 0.2126 * Double(q[0]) + 0.7152 * Double(q[1]) + 0.0722 * Double(q[2])), 1 / 2.2)
                                 let soft = max(part.lumSoft, 0.001)
-                                let below = part.lumLow <= 0 ? 1 : SceneMask.smoothstep(part.lumLow - soft, part.lumLow, luma)
-                                let above = part.lumHigh >= 1 ? 1 : 1 - SceneMask.smoothstep(part.lumHigh, part.lumHigh + soft, luma)
-                                c = below * above
-                            case .brush:
-                                c = Double(tex["\(l.id)-\(i)"]?[ty * tw + tx] ?? 0)
-                            case .sky:
-                                c = Double(tex["sky"]?[ty * tw + tx] ?? 0)
+                                let low = part.lumLow <= 0 ? 1 : SceneMask.smoothstep(part.lumLow - soft, part.lumLow, luma)
+                                let high = part.lumHigh >= 1 ? 1 : 1 - SceneMask.smoothstep(part.lumHigh, part.lumHigh + soft, luma)
+                                c = low * high
+                            case .brush, .sky:
+                                let tx = min(max(fx * Double(tw) - 0.5, 0), Double(tw - 1)), a = Int(tx), b = min(a + 1, tw - 1)
+                                let vx = Float(tx - Double(a))
+                                let up = texture[row + a] + (texture[row + b] - texture[row + a]) * vx
+                                let down = texture[below + a] + (texture[below + b] - texture[below + a]) * vx
+                                c = Double(up + (down - up) * vy)
                             case .subject, .person:
                                 c = 0
                             }
                             if part.inverted { c = 1 - c }
-                            m = i == 0 ? c : MaskPart.join(m, c, part.combine)
+                            m[x] = i == 0 ? c : MaskPart.join(m[x], c, part.combine)
                         }
-                        stops += m * l.exposure
                     }
-                    if stops != 0 {
-                        let g = Float(pow(2, stops))
+                    for x in 0..<w { gains[x] += m[x] * layers[l].exposure }
+                }
+                var q = p + y * w * 3
+                for x in 0..<w {
+                    if gains[x] != 0 {
+                        let g = Float(pow(2, gains[x]))
                         q[0] *= g; q[1] *= g; q[2] *= g
                     }
                     q += 3

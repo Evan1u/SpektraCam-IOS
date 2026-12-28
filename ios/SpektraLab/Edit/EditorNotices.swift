@@ -10,8 +10,7 @@ extension EditorView {
     // MARK: - helpers
 
     var failureMessage: String? {
-        guard case .failed(let why) = model.state, why != hiddenError else { return nil }
-        return why
+        if case .failed(let why) = model.state { why } else { nil }
     }
 
     func notice(_ why: String) -> some View {
@@ -25,13 +24,10 @@ extension EditorView {
                     .foregroundStyle(Color.labCream)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                Button {
-                    hiddenError = why
-                    model.dismissFailure()
-                } label: {
+                Button { model.dismissFailure() } label: {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.labDim)
                         .frame(width: 24, height: 24)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
@@ -48,7 +44,7 @@ extension EditorView {
             .buttonStyle(.plain)
         }
         .padding(14)
-        .labGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .labGlassNote(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color.labRed.opacity(0.45), lineWidth: 1)
@@ -64,7 +60,7 @@ extension EditorView {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(String(localized: "把这段内容发给开发者，可以直接定位引擎侧的问题。"))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.labDim)
                     Text(model.diagnostics)
                         .font(.footnote.monospaced())
                         .foregroundStyle(.primary)

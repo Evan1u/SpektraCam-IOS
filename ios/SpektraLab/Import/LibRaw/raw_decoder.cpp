@@ -139,8 +139,9 @@ void configure_compatible(libraw_output_params_t& params) {
     params.camera_profile = nullptr;
 }
 
+// iOS: `chosen_wb`, the caller brings the white balance, so the file need not have one (Mamiya ZD).
 bool capture_source_metadata(const LibRaw& raw, RawMetadata& metadata,
-                             std::string& error) {
+                             std::string& error, bool chosen_wb = false) {
     const auto& data = raw.imgdata;
     // raw2image_start() restores this saved copy before postprocessing; rawpy
     // reads its source WB and white-level metadata from the same structure.
@@ -150,7 +151,7 @@ bool capture_source_metadata(const LibRaw& raw, RawMetadata& metadata,
         const float wb = color.cam_mul[c];
         // LibRaw falls back to auto WB when red <= 1e-5, even if the value
         // is positive. Do not report that fallback as camera/as-shot WB.
-        if (!std::isfinite(wb) || (c < 3 && wb <= 0.00001f)) {
+        if (!std::isfinite(wb) || (!chosen_wb && c < 3 && wb <= 0.00001f)) {
             error = "RAW metadata: valid camera/as-shot RGB white balance is required";
             return false;
         }
@@ -344,7 +345,7 @@ bool decode_raw_compatible(const std::filesystem::path& source, const std::array
             error = "RAW unpack: decoder reported corrupt data";
             return false;
         }
-        if (!capture_source_metadata(*raw, decoded.metadata, error)) return false;
+        if (!capture_source_metadata(*raw, decoded.metadata, error, user_mul != nullptr)) return false;
         if (const char* name = raw->unpack_function_name()) decoded.metadata.decoder_name = name;
 
         start = Clock::now();

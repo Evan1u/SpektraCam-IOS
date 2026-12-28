@@ -13,7 +13,6 @@ struct EditorView: View {
     @Environment(\.labWindowSize) var windowSize
     @State var showingExport = false
     @State var showingDiagnostics = false
-    @State var hiddenError: String?
     @State var stage: EditStage = .film
     @State var chosenTool: [EditStage: String] = [:]
     /// The 水印 tool is open (finish stage): its marks can be moved on the picture.
@@ -24,26 +23,23 @@ struct EditorView: View {
     var editingLocal: Bool {
         stage == .finish && chosenTool[.finish] == "local" && model.editor.hasLocals
     }
-    /// A tool's handles take the fingers on the picture: its own zoom and hold stand down.
+    /// A tool's handles are on the picture: its own taps and hold stand down.
     var handlesOnPicture: Bool { editingMarks || editingLocal }
     @State var immersive = false
     @State var zoom: CGFloat = 1
-    @State var savedZoom: CGFloat = 1
     @State var pan = CGSize.zero
-    /// The zoom hint: shown for a moment the first time a photo is zoomed past 1.5×, then not again for that photo.
-    @State var zoomHint = false
-    @State var zoomHintDone = false
-    @State var savedPan = CGSize.zero
-    @State var copyToast = false
+    @State var fingers = PictureFingers()
+    /// How far a pinch can go (`ViewModel.mostZoom`), worked out as it begins.
+    @State var most: CGFloat = 4
+    @Environment(\.displayScale) var displayScale
     @State var cropImage: CropImage?
+    /// The crop page's picture is being read: a RAW only LibRaw opens takes ~2 s.
+    @State var openingCrop = false
     @State var browsingPapers: Bool?
     @State var savingRecipe = false
     @State var showingHistory = false
     @AppStorage(ViewModel.histogramKey) var showHistogram = false
     @State var recipeName = ""
-    /// Long-press on the picture: the imported photograph while the finger is down.
-    @GestureState var comparing = false
-    @State var compareEndedAt = Date.distantPast
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -53,8 +49,8 @@ struct EditorView: View {
             if immersive { leaveFullScreen }
             if model.exporting { exportingCover }
             if let note = model.exportNotice { exportNote(note) }
-            if copyToast { copiedNote }
         }
+        .libraryNote(model)
         .animation(.snappy(duration: 0.24), value: immersive)
         .statusBarHidden(immersive)
         .preferredColorScheme(.dark)
@@ -68,7 +64,7 @@ struct EditorView: View {
             Button(String(localized: "取消"), role: .cancel) {}
             Button(String(localized: "存")) { model.saveCurrentRecipe(named: recipeName) }
         } message: {
-            Text(String(localized: "胶片、相纸、曝光、效果、片边、日期和后期都会存进去；裁剪不会。"))
+            Text(String(localized: "胶片、相纸、曝光、效果、片边、日期和后期都会存进去；裁剪和修复不会。"))
         }
         .sheet(item: Binding(get: { browsingPapers.map(BrowseStocks.init) }, set: { browsingPapers = $0?.papers })) {
             StockBrowser(model: model, papers: $0.papers)
@@ -92,38 +88,34 @@ struct EditorView: View {
         return VStack(spacing: 0) {
             if !immersive {
                 topBar
-                    .disabled(model.exporting || model.openingPreview != nil)
+                    .disabled(model.exporting)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             layout {
                 picture
-                    // Every photo opens whole: the last one's zoom is not kept (the owner, 2026-11-17). Here, not on
-                    // the canvas: that is rebuilt on every render (`.id(renderIdentity)`).
-                    .onChange(of: model.editingPhotoID) { _, _ in
-                        zoom = 1; savedZoom = 1; pan = .zero; savedPan = .zero; zoomHint = false; zoomHintDone = false
+                    // Every photo opens whole: the last one's zoom is not kept (the owner, 2026-11-17).
+                    .onChange(of: model.editingPhotoID) { _, _ in showWhole() }
+                    .onAppear { showWhole() }
+                    .onChange(of: editingMarks) { _, on in if on { withAnimation(.easeOut(duration: 0.2)) { showWhole() } } }
+                    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                        model.dropDetail()
                     }
-                    .onChange(of: zoom > 1.5) { _, past in
-                        guard past, !zoomHintDone else { return }
-                        zoomHintDone = true
-                        withAnimation(.easeOut(duration: 0.2)) { zoomHint = true }
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 3_000_000_000)
-                            withAnimation(.easeOut(duration: 0.4)) { zoomHint = false }
-                        }
-                    }
-                    .onAppear { zoom = 1; savedZoom = 1; pan = .zero; savedPan = .zero }
                 if !immersive {
                     EditorDeck(model: model,
                                context: EditContext(
                                 openCrop: {
-                                    if let image = model.cropSourceImage() { cropImage = CropImage(image: image) }
+                                    guard !openingCrop else { return }
+                                    openingCrop = true
+                                    Task {
+                                        if let image = await model.cropSourceImage(), cropImage == nil { cropImage = CropImage(image: image) }
+                                        openingCrop = false
+                                    }
                                 },
                                 browseStocks: { browsingPapers = $0 }),
                                stage: $stage, chosen: $chosenTool, sidebar: wide)
                         .disabled(model.exporting)
                         .opacity(model.exporting ? 0.45 : 1)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .disabled(model.openingPreview != nil)      // until the engine has the photo
                         .frame(width: wide ? LabLayout.columnWidth : nil)
                 }
             }
@@ -165,12 +157,12 @@ struct EditorView: View {
                         .foregroundStyle(Color.labCream)
                     Text(model.statusText)
                         .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.labDim)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                     Text(String(localized: "完成前请不要切换 App"))
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Color.labDim)
                 }
                 .padding(24)
                 .frame(maxWidth: 280)
@@ -202,20 +194,6 @@ struct EditorView: View {
                 }
                 .sensoryFeedback(notice.ok ? .success : .error, trigger: notice.id)
                 .accessibilityAddTraits(.isStaticText)
-    }
-
-    var copiedNote: some View {
-        Text(String(localized: "配方已复制"))
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Color.labCream)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 38)
-            .labGlass(in: Capsule())
-            .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
-            .padding(.top, 66)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .allowsHitTesting(false)
-            .transition(.opacity)
     }
 
     // MARK: - top bar
@@ -265,7 +243,7 @@ struct EditorView: View {
             Menu {
                 Section(String(localized: "配方")) {
                 if let id = model.editingPhotoID {
-                    Button { copyRecipe(of: id) } label: {
+                    Button { model.copyRecipe(from: id) } label: {
                         Label(String(localized: "复制这张照片的配方"), systemImage: "doc.on.doc")
                     }
                 }
@@ -296,15 +274,5 @@ struct EditorView: View {
         .foregroundStyle(Color.labCream)
         .padding(.top, 3)
         .padding(.horizontal, 10)
-    }
-
-    /// Copies the photo's look to the clipboard, with a note for two seconds.
-    func copyRecipe(of id: UUID) {
-        model.copyRecipe(from: id)
-        copyToast = true
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
-            copyToast = false
-        }
     }
 }

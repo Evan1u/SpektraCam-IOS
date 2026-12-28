@@ -2,19 +2,30 @@
 //  variable given at launch: `DEVICECTL_CHILD_<NAME>=… xcrun devicectl device process launch …`.
 //
 //  Root (`ContentView`), only when some SPEKTRAFILM_UI_TEST* variable is set:
-//    _PATH=<file>          import the file when the library is empty, then open the first photo
+//    _PATH=<file,file…>    import the files the library does not have, then open the first photo
 //    _IMPORT_ONLY=1        do not open the first photo
 //    _PHOTO=i              open the library's i-th photo instead of the first
-//    _LIBRAW_CHECK=n       Core Image vs LibRaw on n RAWs from the Photos RAW album (log)
+//    _WINDOW=375x647       the app's window that size (an iPhone SE's without its status bar), sheets and covers too
+//    _LIBRAW_CHECK=n       Core Image vs LibRaw on n RAWs of the Photos RAW album and the library (log)
 //    _VF_SHOT=n            viewfinder vs n ProRAW shots (log)
 //    _OPEN_EACH=n          open and close n photos (_OPEN_FROM=i, _WARM=1) and log the timings
+//    _BENCH=<json>         full renders of a made-up frame, time and memory in the log; touches no photo:
+//                          [{"w":8064,"h":5376,"delta":{"film_stock":"kodak_portra_400"},"save":"name"}, …]
+//                          "turns":20: so many exposure changes first, each with its picture, as a slider makes them;
+//                          "written": what iOS counts as written to disk meanwhile
+//    _FIND_CHECK=n         自动查找 over n photos of the library, dust then scratches: time, memory, how many; changes nothing
+//    _LIBRARY=scratch      an empty library in tmp/ in place of the owner's (a phone's photos stay out of it); with _PATH=<file in
+//                          tmp/> to bring a photo in, and _EXPORT, after which both are removed
+//    _FRAME=<n>            the camera's next frame number (what an import by _PATH moved on, put back)
 //  Editor (`EditorView`), on the open photo — these CHANGE it; _HISTORY_TO=0 takes it back:
-//    _EXPORT=<heif|jpeg|tiff16|png> export the open photo to a file, logging estimate vs real size
+//    _EXPORT=<heif|jpeg|tiff16|png>[,…] export the open photo to files, logging estimate vs real size (_EXPORT_MP=<n>[,…] megapixels, each)
+//    _CROP=<json>  _RECIPE=<json>  fields laid over a whole crop / the open photo's recipe, e.g. {"turns":1}, {"hdr":true}
 //    _LOCAL_CHECK=1        局部 masks (luminance, brush, joined parts) of the open photo as PNGs in tmp/, coverage logged
 //    _LOCAL_DEMO=1         a brush layer on the open photo with the 局部 tool open for 20 s, then removed again
-//    _EDGE_STRIPED=1       film-edge exports render striped (engine patch), to read their memory in the log
 //    _GRID=1               the film grid over every film, each card's mean RGB in the log (changes nothing)
-//    _FILM=<id>  _PAPER=<id>  _GATE=<id>  _BORDER=1  _DATE=1  _EXPOSURE=<ev>  _HISTORY_TO=<step>  _ZOOM=<x>  _IMMERSIVE=1
+//    _FILM=<id>  _PAPER=<id>  _GATE=<id>  _BORDER=1  _DATE=1  _EXPOSURE=<ev>  _HISTORY_TO=<step>  _ZOOM=<x>  _PAN=<x,y points>  _IMMERSIVE=1
+//    _TOOL=<id>            the deck on that tool (repair, crop, curve, local …), before the zoom
+//    _DETAIL_CHECK=1|dump  the zoom's detail against the preview under it, block by block, in the log; dump: both into tmp/
 
 #if DEBUG
 import Photos
@@ -23,8 +34,22 @@ import UniformTypeIdentifiers
 
 private let testEnvironment = ProcessInfo.processInfo.environment
 
+enum DebugHooks {
+    /// _LIBRARY=scratch: an empty library in tmp/ in place of the owner's, which is not even opened.
+    static let scratchLibrary: URL? = test("LIBRARY") == "scratch" ? .temporaryDirectory.appending(path: "scratch-library", directoryHint: .isDirectory) : nil
+}
+
 private func test(_ name: String) -> String? {
     testEnvironment["SPEKTRAFILM_UI_TEST_" + name].flatMap { $0.isEmpty ? nil : $0 }
+}
+
+/// What iOS counts as this app's writes to disk so far, in MB (its 1 GB-a-day report goes by it). Not in the iOS headers.
+private func writtenMB() -> Double {
+    typealias Usage = @convention(c) (pid_t, Int32, UnsafeMutableRawPointer) -> Int32
+    var usage = rusage_info_v4()
+    guard let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "proc_pid_rusage"),
+          unsafeBitCast(found, to: Usage.self)(getpid(), RUSAGE_INFO_V4, &usage) == 0 else { return .nan }
+    return Double(usage.ri_logical_writes) / 1_048_576
 }
 
 /// Log-average luminance of a frame (LIBRAW_CHECK).
@@ -40,18 +65,33 @@ private func logAverage(_ f: DecodedFrame) -> Double {
 
 private func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
 
+/// _WINDOW: the app's window that small, in the middle of the screen: a small phone's layout, sheets and covers too.
+@MainActor private func shrinkWindow() {
+    let n = (test("WINDOW") ?? "").split(separator: "x").compactMap { Double($0) }
+    guard n.count == 2, let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene, let window = scene.windows.first else { return }
+    let screen = window.screen.bounds
+    window.frame = CGRect(x: (screen.width - n[0]) / 2, y: (screen.height - n[1]) / 2, width: n[0], height: n[1])
+    window.clipsToBounds = true
+}
+
 extension ContentView {
     func runTestHooks() async {
         guard testEnvironment.keys.contains(where: { $0.hasPrefix("SPEKTRAFILM_UI_TEST") }) else { return }
-        if let path = test("PATH"), model.library.isEmpty {
-            await model.importFile(from: URL(fileURLWithPath: path))
+        shrinkWindow()
+        if let n = test("FRAME").flatMap(Int.init) { UserDefaults.standard.set(n, forKey: "SpektraLab.nextFrame") }
+        let frame = CameraBody.nextFrame
+        for path in test("PATH")?.split(separator: ",") ?? [] {
+            let file = path.hasPrefix("/") ? URL(fileURLWithPath: String(path)) : .temporaryDirectory.appending(path: String(path))
+            if !model.library.contains(where: { $0.importedFrom?.hasPrefix(file.lastPathComponent + "|") == true }) { await model.importFile(from: file) }
         }
+        if DebugHooks.scratchLibrary != nil { UserDefaults.standard.set(frame, forKey: "SpektraLab.nextFrame") }
         let index = test("PHOTO").flatMap(Int.init) ?? 0
         if test("IMPORT_ONLY") != "1", model.library.indices.contains(index) {
             await model.openLibraryPhoto(model.library[index].id)
         }
-        if test("EDGE_STRIPED") == "1" { ViewModel.edgeStriped = true }
         let environment = testEnvironment
+        if let json = test("BENCH") { await bench(json) }
+        if let n = test("FIND_CHECK").flatMap(Int.init) { await findCheck(n) }
         // LibRaw vs Core Image on the library's RAW photos: frame and exposure (log-average luminance), in the log.
         if let n = environment["SPEKTRAFILM_UI_TEST_LIBRAW_CHECK"].flatMap(Int.init) {
             var checked = 0
@@ -68,6 +108,12 @@ extension ContentView {
                     }))
                 }
             }
+            for photo in model.library where photo.isRAW && photo.assetID == nil {
+                sources.append((photo.name, { [model] in
+                    guard let data = try? await model.originalData(for: photo), let type = photo.typeIdentifier.flatMap(UTType.init) else { return nil }
+                    return (data, type)
+                }))
+            }
             for source in sources where checked < n {
                 guard let (data, type) = await source.load() else { continue }
                 let photo = (name: source.name, x: 0)
@@ -78,8 +124,10 @@ extension ContentView {
                         let lr = try ImageDecoder.debugLibRaw(data: data, typeHint: type, maxLongEdge: 1024)
                         let ev = (logAverage(lr) - logAverage(ci)) / log(2)
                         let aspect = (Double(lr.width) / Double(lr.height)) / (Double(ci.width) / Double(ci.height))
-                        return String(format: "CI %dx%d LibRaw %dx%d aspect ratio %.4f exposure %+.2f EV",
-                                      ci.width, ci.height, lr.width, lr.height, aspect, ev)
+                        let started = CACurrentMediaTime(), full = ExportWriter.pixelSize(of: data) ?? (0, 0)
+                        let ms = (CACurrentMediaTime() - started) * 1000, own = CIRAWFilter(imageData: data, identifierHint: type.identifier)?.nativeSize ?? .zero
+                        return String(format: "full %dx%d (%.0f ms, Core Image %.0fx%.0f), CI %dx%d LibRaw %dx%d aspect ratio %.4f exposure %+.2f EV",
+                                      full.width, full.height, ms, own.width, own.height, ci.width, ci.height, lr.width, lr.height, aspect, ev)
                     } catch { return "failed: \(error.localizedDescription)" }
                 }.value
                 NSLog("SpektraLab LIBRAW_CHECK %@ (%@, %d MB): %@", photo.name, type.identifier, data.count >> 20, result)
@@ -132,6 +180,103 @@ extension ContentView {
             }
             NSLog("SpektraLab timing: OPEN_EACH done")
         }
+    }
+}
+
+extension ContentView {
+    /// 自动查找 on the library's photos as `findRepairs` does it, without putting anything into a look.
+    func findCheck(_ n: Int) async {
+        for photo in model.library.prefix(n) {
+            guard let data = try? await model.originalData(for: photo) else { continue }
+            let hint = photo.typeIdentifier.flatMap(UTType.init)
+            let line = await Task.detached(priority: .userInitiated) { () -> String in
+                let start = Int(os_proc_available_memory() >> 20), watch = MemoryLowWater(), t0 = CACurrentMediaTime()
+                let size = ExportWriter.pixelSize(of: data) ?? (0, 0), source = PixelSize(width: size.0, height: size.1), edge = Repairs.searchEdge
+                guard let frame = try? ImageDecoder.decode(data: data, maxLongEdge: edge, typeHint: hint) else { return "no decode" }
+                let t1 = CACurrentMediaTime()
+                func count(_ scratches: Bool, _ grade: Double) -> Int {
+                    Repairs.search(frame, scratches: scratches, kept: [], room: Repairs.maxSpots, sensitivity: grade, source: source).spots.count
+                }
+                let dust = count(false, 50), t2 = CACurrentMediaTime()
+                let lines = [25.0, 50, 75].map { count(true, $0) }, t3 = CACurrentMediaTime()
+                return String(format: "%dx%d at %d (%dx%d): decode %.2f s; dust %d in %.2f s; scratches %@ in %.2f s each; free %d MB, lowest %d", size.0, size.1, edge,
+                              frame.width, frame.height, t1 - t0, dust, t2 - t1, "\(lines)", (t3 - t2) / 3, start, watch.stop())
+            }.value
+            NSLog("SpektraLab FIND_CHECK %@: %@", photo.name, line)
+        }
+        NSLog("SpektraLab FIND_CHECK done")
+    }
+
+    /// Full renders of a made-up frame on the app's engine: the time and the lowest free memory of each, and what the
+    /// engine holds afterwards (`spk_memory_report`), in the log. `save` writes the 16-bit rows to tmp/<name>.rgba16.
+    func bench(_ json: String) async {
+        struct Job: Decodable { let w: Int; let h: Int; let delta: [String: ParamValue]; let tier: String?; let save: String?; let twice: Bool?; let turns: Int? }
+        guard let engine = model.engine, let jobs = try? JSONDecoder().decode([Job].self, from: Data(json.utf8)) else {
+            NSLog("SpektraLab BENCH: no engine or unreadable jobs"); return
+        }
+        UIApplication.shared.isIdleTimerDisabled = true
+        for (i, job) in jobs.enumerated() {
+            repeat { await pause(1) } while UIApplication.shared.applicationState != .active   // no GPU work behind another app
+            do {
+                let line = try await engine.perform { () -> String in
+                    engine.trimPool()
+                    let start = Int(os_proc_available_memory() >> 20)
+                    let watch = MemoryLowWater(), written = writtenMB()
+                    var frame = DecodedFrame.bench(width: job.w, height: job.h)
+                    try frame.withUnsafeBufferPointer {
+                        _ = try engine.open(pixels: EnginePixels(data: $0.baseAddress!, width: job.w, height: job.h), params: job.delta)
+                    }
+                    frame = []
+                    try engine.solve()
+                    let opened = Int(os_proc_available_memory() >> 20)
+                    for turn in 0..<(job.turns ?? 0) {
+                        try engine.setParams(["exposure_compensation_ev": .number(Double(turn % 9) / 10)])
+                        try engine.solve()
+                        _ = try engine.render(tier: "live", reprint: false)
+                    }
+                    let t = Date()
+                    var picture: RenderedBitmap? = try engine.renderBitmap(tier: job.tier ?? "full", reprint: false)
+                    let seconds = Date().timeIntervalSince(t)
+                    var again = 0.0
+                    if job.twice == true { picture = nil; let t = Date(); picture = try engine.renderBitmap(tier: job.tier ?? "full", reprint: false); again = Date().timeIntervalSince(t) }
+                    let low = watch.stop(), px = Double(job.w * job.h)
+                    let held = engine.memoryReport(), nodes = engine.nodeTimings()
+                    if let name = job.save, let rows = picture?.cgImage.dataProvider?.data as Data? {
+                        try? rows.write(to: FileManager.default.temporaryDirectory.appending(path: name + ".rgba16"))
+                    }
+                    let size = "\(picture?.width ?? 0)x\(picture?.height ?? 0) stride \((picture?.cgImage.bytesPerRow ?? 0) / 8)"
+                    picture = nil
+                    let trimmed = engine.trimPool() >> 20
+                    return String(format: "%dx%d → %@: %.2f s (again %.2f), free %d MB, open %d, lowest %d, used %d MB = %.0f B/px; trimmed %d MB, free after %d, written %.1f MB; %@; %@",
+                                  job.w, job.h, size, seconds, again, start, opened, low, start - low,
+                                  Double(start - low) * 1_048_576 / px, trimmed, Int(os_proc_available_memory() >> 20), writtenMB() - written, held, nodes)
+                }
+                NSLog("SpektraLab BENCH %d: %@", i, line)
+            } catch { NSLog("SpektraLab BENCH %d: FAILED %@", i, error.localizedDescription) }
+        }
+        NSLog("SpektraLab BENCH done")
+    }
+}
+
+private extension DecodedFrame {
+    /// A gradient with blocks of noise and lamps far over white, float RGB.
+    static func bench(width w: Int, height h: Int) -> [Float] {
+        var a = [Float](repeating: 0, count: w * h * 3)
+        a.withUnsafeMutableBufferPointer { p in
+            nonisolated(unsafe) let p = p
+            DispatchQueue.concurrentPerform(iterations: h) { y in
+                var seed = UInt32(truncatingIfNeeded: (y / 8) &* 7919 &+ 17)
+                var noise: Float = 1
+                for x in 0..<w {
+                    if x % 8 == 0 { seed = seed &* 1664525 &+ 1013904223; noise = 1 + 0.3 * (Float(seed >> 8) / 16_777_216 - 0.5) }
+                    let lamp = (x / 97 + y / 131) % 61 == 0 && x % 97 < 24 && y % 131 < 24
+                    let base = (0.03 + 0.5 * Float(x) / Float(w) * (1 - 0.4 * Float(y) / Float(h))) * noise
+                    let i = (y * w + x) * 3
+                    p[i] = lamp ? 12 : base; p[i + 1] = lamp ? 11 : base * 0.8 + 0.03; p[i + 2] = lamp ? 9 : base * 0.6 + 0.05
+                }
+            }
+        }
+        return a
     }
 }
 
@@ -190,16 +335,42 @@ extension EditorView {
             await pause(8)
         }
         if test("IMMERSIVE") == "1" { immersive = true }
-        if let format = test("EXPORT").flatMap(ExportFormat.init(rawValue:)) {   // to a file, never Photos
+        /// `value` with the JSON object's keys in place of its own (null: taken out).
+        func patched<T: Codable>(_ value: T, _ json: String) -> T? {
+            guard let now = try? JSONEncoder().encode(value),
+                  let patch = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+                  let all = try? JSONSerialization.jsonObject(with: now) as? [String: Any],
+                  let data = try? JSONSerialization.data(withJSONObject: all.merging(patch) { $1 }) else { return nil }
+            do { return try JSONDecoder().decode(T.self, from: data) } catch { NSLog("SpektraLab hook: %@", "\(error)"); return nil }
+        }
+        if let crop = test("CROP").flatMap({ patched(FrameCrop(), $0) }) { model.setCrop(crop); await pause(3) }
+        if let recipe = test("RECIPE").flatMap({ patched(model.recipe, $0) }) { model.edit { $0 = recipe }; await pause(4) }
+        for name in (test("EXPORT") ?? "").split(separator: ",") {   // to a file, never Photos
+            guard let format = ExportFormat(rawValue: String(name)) else { continue }
             let kept = model.exportOptions
             defer { model.exportOptions = kept }   // the owner's own export settings come back
             model.exportOptions.format = format
             model.exportOptions.destination = .files
-            model.refreshExportEstimate()
-            await pause(6)
-            await model.export()
-            NSLog("SpektraLab export note: %@ (estimate %@)", model.statusText,
-                  model.exportEstimate?.bytes.map { ExportSheet.format(bytes: $0) } ?? "-")
+            let sizes = test("EXPORT_MP")?.split(separator: ",").compactMap { Double($0) } ?? []
+            for size in sizes.isEmpty ? [kept.size] : sizes.map(ExportSize.megapixels) {
+                model.exportOptions.size = size
+                model.refreshExportEstimate()
+                await model.estimateTask?.value
+                await model.export()
+                NSLog("SpektraLab export note: %@ (estimate %@)", model.statusText,
+                      model.exportEstimate?.bytes.map { ExportSheet.format(bytes: $0) } ?? "-")
+                await pause(2)
+                if let top = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController?.presentedViewController }).first {
+                    top.dismiss(animated: false)       // the share sheet, before the next one
+                    await pause(1)
+                }
+            }
+        }
+        if let scratch = DebugHooks.scratchLibrary, test("EXPORT") != nil {
+            for used in [scratch] + (test("PATH") ?? "").split(separator: ",").map({ URL.temporaryDirectory.appending(path: String($0)) }) {
+                try? FileManager.default.removeItem(at: used)
+            }
+            NSLog("SpektraLab scratch library gone")
         }
         if test("GRID") == "1" { await pause(3); model.startFilmGrid() }   // every film's card, mean RGB logged
         if test("LOCAL_CHECK") == "1" { await localCheck() }   // reads the open photo, changes nothing
@@ -219,7 +390,50 @@ extension EditorView {
             model.edit { $0.localAdjustments = kept }
             model.selectedLocal = nil
         }
-        if let x = test("ZOOM").flatMap(Double.init) { zoom = min(max(CGFloat(x), 1), 4); savedZoom = zoom }
+        if let tool = test("TOOL").flatMap({ id in EditTool.all.first { $0.id == id } }) {
+            stage = tool.stage
+            chosenTool[tool.stage] = tool.id
+        }
+        if let x = test("ZOOM").flatMap(Double.init) { await pause(1); zoom = CGFloat(x) }     // after the page's own `showWhole`
+        if let at = test("PAN")?.split(separator: ",").compactMap({ Double($0) }), at.count == 2 { pan = CGSize(width: at[0], height: at[1]) }
+        fingers = PictureFingers(zoom: zoom, pan: pan)
+        if test("DETAIL_CHECK") != nil { await detailCheck() }
+    }
+
+    /// The zoom's detail against the preview it lies on: means of 24 × 24 blocks, in 8-bit codes. Grain averages out, so what
+    /// is left is place, exposure, 后期.
+    private func detailCheck() async {
+        for _ in 0..<100 where model.renderer?.detail == nil { await pause(0.2) }
+        guard let detail = model.renderer?.detail, let print = model.printTexture else { NSLog("SpektraLab detail check: no detail"); return }
+        func rows(_ t: MTLTexture) -> [UInt16] {
+            var px = [UInt16](repeating: 0, count: t.width * t.height * 4)
+            t.getBytes(&px, bytesPerRow: t.width * 8, from: MTLRegionMake2D(0, 0, t.width, t.height), mipmapLevel: 0)
+            return px
+        }
+        func mean(_ px: [UInt16], _ t: MTLTexture, _ r: CGRect) -> SIMD3<Double> {
+            let x = Int((r.minX * Double(t.width)).rounded())..<max(Int((r.maxX * Double(t.width)).rounded()), Int((r.minX * Double(t.width)).rounded()) + 1)
+            let y = Int((r.minY * Double(t.height)).rounded())..<max(Int((r.maxY * Double(t.height)).rounded()), Int((r.minY * Double(t.height)).rounded()) + 1)
+            var sum = SIMD3<Double>()
+            for j in y where j < t.height { for i in x where i < t.width { let k = (j * t.width + i) * 4; sum += SIMD3(Double(px[k]), Double(px[k + 1]), Double(px[k + 2])) } }
+            return sum / Double(x.count * y.count) / 257
+        }
+        let a = rows(print), b = rows(detail.texture), n = 24
+        if test("DETAIL_CHECK") == "dump" {     // both as RGBA16, for a look outside
+            for (name, px, t) in [("print", a, print), ("detail", b, detail.texture)] {
+                try? px.withUnsafeBytes { Data($0) }.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(t.width)x\(t.height).rgba16"))
+            }
+        }
+        var all = SIMD3<Double>(), worst = 0.0, total = 0.0
+        for j in 0..<n { for i in 0..<n {
+            let part = CGRect(x: Double(i) / Double(n), y: Double(j) / Double(n), width: 1 / Double(n), height: 1 / Double(n))
+            let r = detail.rect
+            let d = mean(b, detail.texture, part) - mean(a, print, CGRect(x: r.minX + part.minX * r.width, y: r.minY + part.minY * r.height,
+                                                                          width: part.width * r.width, height: part.height * r.height))
+            all += d; let m = max(abs(d.x), abs(d.y), abs(d.z)); worst = max(worst, m); total += m
+        } }
+        NSLog("SpektraLab detail check: %dx%d at %.3f,%.3f %.3fx%.3f; mean difference %+.2f %+.2f %+.2f, a block's %.2f, worst %.2f of 255",
+              detail.texture.width, detail.texture.height, detail.rect.minX, detail.rect.minY, detail.rect.width, detail.rect.height,
+              all.x / Double(n * n), all.y / Double(n * n), all.z / Double(n * n), total / Double(n * n), worst)
     }
 }
 #endif

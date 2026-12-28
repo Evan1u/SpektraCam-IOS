@@ -113,6 +113,7 @@ enum DoubleComposer {
     /// CIImage made once, here only laid (affine), lit (colour matrix), added and tone-mapped for the screen. The same
     /// sum as `DoubleSpec.compose`, which still makes the photo itself.
     struct Layers: @unchecked Sendable {
+        let id = UUID()
         let bottom: CIImage, top: CIImage
         let width: CGFloat, height: CGFloat, topWidth: CGFloat, topHeight: CGFloat
         let bottomMeter: Double, topMeter: Double
@@ -164,7 +165,7 @@ enum DoubleComposer {
         tone.sourceHeadroom = 4
         tone.targetHeadroom = 1
         guard let out = tone.outputImage, let p3 = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
-        return previewContext.createCGImage(out, from: frame, format: .RGBA8, colorSpace: p3)
+        return GPUWork.run { previewContext.createCGImage(out, from: frame, format: .RGBA8, colorSpace: p3, deferred: false) }
     }
 
     /// Each exposure's gain: its meter, its stops, its share of the light.
@@ -203,7 +204,6 @@ struct DoubleSheet: View {
     let done: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var working = false
-    @State private var start: PairPlacement?
     /// Each photograph as it shows itself (crop, turns, white balance), small, by id.
     @State private var frames: [UUID: DecodedFrame] = [:]
     /// The composition for the screen, and the top's size as it lies (oriented) — what the gesture maps through.
@@ -229,15 +229,16 @@ struct DoubleSheet: View {
                         Label(String(localized: "翻转上层"), systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
                     }
                 }
-                .font(.footnote.weight(.semibold))
+                .font(.footnote.weight(.semibold)).lineLimit(1)
                 VStack(spacing: 10) {
                     FinishSlider(title: String(localized: "比例"), value: $spec.balance, range: DoubleSpec.balanceRange, rest: 0.5,
                                  text: { String(format: String(localized: "上 %d%% · 下 %d%%"), Int(($0 * 100).rounded()), 100 - Int(($0 * 100).rounded())) })
-                    FinishSlider(title: String(localized: "底片曝光"), value: $spec.bottomEV, range: -2...2, text: { String(format: "%+.1f EV", $0) })
+                    FinishSlider(title: String(localized: "下层曝光"), value: $spec.bottomEV, range: -2...2, text: { String(format: "%+.1f EV", $0) })
                     FinishSlider(title: String(localized: "上层曝光"), value: $spec.topEV, range: -2...2, text: { String(format: "%+.1f EV", $0) })
                     Text(String(localized: "像胶片相机不过片再按一次快门：两张的光叠加在同一格上。每张先各自测光，「比例」决定上层占多少光，合起来是一次正常曝光。暗的地方会透出另一张，亮的地方盖住。预览是真实的叠加结果，胶片的颜色和颗粒在生成后冲洗时加上。"))
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(.caption2).foregroundStyle(Color.labDim)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Button {
                     working = true
@@ -248,13 +249,13 @@ struct DoubleSheet: View {
                     }
                 } label: {
                     HStack {
-                        if working { ProgressView().tint(.white) }
+                        if working { ProgressView().tint(.black) }
                         Text(working ? String(localized: "正在合成…") : replacing == nil ? String(localized: "生成多重曝光") : String(localized: "更新多重曝光"))
                     }
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .background(Color.labRed, in: Capsule())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.black)
                 }
                 .buttonStyle(.plain)
                 .disabled(working)
@@ -271,10 +272,11 @@ struct DoubleSheet: View {
         }
         .tint(Color.labRed)
         .labSheetBackground()
+        .libraryNote(model)
         // The two photographs, once each.
         .task {
             for id in [spec.bottom, spec.top] where frames[id] == nil {
-                if let f = await model.doubleSourceFrame(id, longEdge: Self.previewEdge) { frames[id] = f }
+                if let f = await model.sourceFrame(id, longEdge: Self.previewEdge) { frames[id] = f }
             }
         }
         // The layers: once, and again when the pictures or the top's orientation change.
@@ -289,7 +291,7 @@ struct DoubleSheet: View {
             if let made { topSize = CGSize(width: made.topWidth, height: made.topHeight) }
         }
         // The preview, on the GPU, after each change: a few ms, so a drag follows the finger.
-        .task(id: "\(layers != nil)\(topSize.width)|\(spec.balance)|\(spec.bottomEV)|\(spec.topEV)|\(spec.topPlace.cx)|\(spec.topPlace.cy)|\(spec.topPlace.zoom)") {
+        .task(id: "\(layers?.id.uuidString ?? "")|\(spec.balance)|\(spec.bottomEV)|\(spec.topEV)|\(spec.topPlace.cx)|\(spec.topPlace.cy)|\(spec.topPlace.zoom)") {
             guard let l = layers else { return }
             let s = spec
             let made = await Task.detached(priority: .userInitiated) { DoubleComposer.preview(l, spec: s) }.value
@@ -315,31 +317,22 @@ struct DoubleSheet: View {
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
                 .contentShape(Rectangle())
-                // Drag and pinch as one gesture, both from where the touch began.
-                .gesture(
-                    DragGesture(minimumDistance: 2)
-                        .simultaneously(with: MagnifyGesture())
-                        .onChanged { v in
-                            let s = start ?? spec.topPlace
-                            start = s
-                            let t = v.first?.translation ?? .zero, m = v.second?.magnification ?? 1
-                            // The picture follows the finger: points over the shown width of the top.
-                            let sw = geo.size.width / max(r.width, 0.01), sh = geo.size.height / max(r.height, 0.01)
-                            var p = s
-                            p.zoom = s.zoom * m
-                            p.cx = s.cx - t.width / sw
-                            p.cy = s.cy - t.height / sh
-                            spec.topPlace = DoubleComposer.clamped(p)
-                        }
-                        .onEnded { _ in start = nil }
-                )
+                .placed { move, spread in
+                    // The picture follows the finger: points over the shown width of the top.
+                    let sw = geo.size.width / max(r.width, 0.01), sh = geo.size.height / max(r.height, 0.01)
+                    var p = spec.topPlace
+                    p.zoom *= spread
+                    p.cx -= move.width / sw
+                    p.cy -= move.height / sh
+                    spec.topPlace = DoubleComposer.clamped(p)
+                }
                 .onTapGesture(count: 2) { spec.topPlace = PairPlacement() }
             }
             .aspectRatio(aspect, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 4))
             .frame(maxWidth: 360, maxHeight: 400)
             Text(String(localized: "拖动摆放上层，双指缩放（可以缩到比画面小），双击恢复"))
-                .font(.caption2).foregroundStyle(.secondary)
+                .font(.caption2).foregroundStyle(Color.labDim)
         }
     }
 }

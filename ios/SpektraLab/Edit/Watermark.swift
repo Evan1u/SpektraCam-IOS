@@ -160,7 +160,7 @@ final class WatermarkShelf: ObservableObject {
         let id = UUID()
         guard let dest = CGImageDestinationCreateWithURL(url(id) as CFURL, UTType.png.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(dest, image, nil)
-        guard CGImageDestinationFinalize(dest) else { return nil }
+        guard CGImageDestinationFinalize(dest) else { try? FileManager.default.removeItem(at: url(id)); return nil }
         cache[id] = image
         reload()
         return id
@@ -189,18 +189,20 @@ final class WatermarkShelf: ObservableObject {
     func resolved(_ placements: [WatermarkPlacement]?) -> [(WatermarkPlacement, CGImage)] {
         (placements ?? []).compactMap { p in image(p.mark).map { (p, $0) } }
     }
+
+    /// How many of them have lost their picture: they are not drawn.
+    func missing(_ placements: [WatermarkPlacement]?) -> Int { (placements ?? []).count { image($0.mark) == nil } }
 }
 
 // MARK: - the preview overlay
 
-/// The marks over the canvas's picture (aspect-fit in `area`), as the export will draw them. With `edit` set (the 水印
+/// The marks over the canvas's picture, as the export will draw them. With `edit` set (the 水印
 /// tool open), each mark can be dragged, pinched and turned on the picture itself (upstream's on-canvas handles,
 /// simplified): the new place is measured again from the nearest corner, as the panel's sliders measure it.
 struct WatermarkOverlay: View {
     let placements: [WatermarkPlacement]
     let shelf: WatermarkShelf
-    let picture: CGSize
-    let area: CGSize
+    let fit: PictureFit
     var edit: ((WatermarkPlacement) -> Void)? = nil
 
     /// The placement a gesture started from (one mark at a time).
@@ -208,8 +210,7 @@ struct WatermarkOverlay: View {
     @GestureState private var touching: UUID?
 
     var body: some View {
-        let k = min(area.width / max(picture.width, 1), area.height / max(picture.height, 1))
-        let shown = CGSize(width: picture.width * k, height: picture.height * k)
+        let place = fit.rect, shown = place.size
         let guide = guides(shown)
         ZStack(alignment: .topLeading) {
             // The picture's centre lines while the held mark sits on them (`moved` snaps it there).
@@ -248,7 +249,9 @@ struct WatermarkOverlay: View {
             }
         }
         .frame(width: shown.width, height: shown.height)
-        .frame(width: area.width, height: area.height)
+        .position(x: place.midX, y: place.midY)
+        .frame(width: fit.view.width, height: fit.view.height)
+        .clipped()
         .allowsHitTesting(edit != nil)
         .sensoryFeedback(.selection, trigger: guide.v || guide.h) { _, on in on }
     }
@@ -321,7 +324,7 @@ struct WatermarkPanel: View {
 
     var body: some View {
         ToolScroll {
-            Text(String(localized: "水印库 · 点一下放到照片上，长按删除")).font(.caption).foregroundStyle(.secondary)
+            Text(String(localized: "水印库 · 点一下放到照片上，长按删除")).font(.caption).foregroundStyle(Color.labDim)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     Menu {
@@ -334,9 +337,7 @@ struct WatermarkPanel: View {
                             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                     }
                     .accessibilityLabel(String(localized: "添加水印"))
-                    ForEach(shelf.marks, id: \.self) { id in
-                        markTile(id)
-                    }
+                    ForEach(shelf.marks, id: \.self) { markTile($0) }
                 }
             }
             if let p = current {
@@ -346,16 +347,21 @@ struct WatermarkPanel: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                controls(p)
+                if shelf.image(p.mark) == nil {
+                    Note(String(localized: "这个水印的图片已经不在水印库里，照片和成片上都不会有它。点库里的一个换上，或从这张照片拿掉。"))
+                    removeButton(p)
+                } else {
+                    controls(p)
+                }
             } else {
-                Note(String(localized: "还没有水印。点 ＋ 添加一个 PNG（透明底的签名或标志最好），或用文字做一个。导出的成片、缩略图和观片台都会带上。"))
+                Note(String(localized: "这张照片还没有水印。点库里的一个放上去，或点 ＋ 添加：PNG（透明底的签名或标志最好），或用文字做一个。导出的成片、缩略图和观片台都会带上。"))
             }
         }
         .photosPicker(isPresented: $pickingPhoto, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
             Task { @MainActor in
-                if let data = try? await item.loadTransferable(type: Data.self), let id = shelf.add(data) { place(id) }
+                add(try? await item.loadTransferable(type: Data.self))
                 photoItem = nil
             }
         }
@@ -363,17 +369,13 @@ struct WatermarkPanel: View {
             guard let url = try? result.get() else { return }
             let ok = url.startAccessingSecurityScopedResource()
             defer { if ok { url.stopAccessingSecurityScopedResource() } }
-            if let data = try? Data(contentsOf: url), let id = shelf.add(data) { place(id) }
+            add(try? Data(contentsOf: url))
         }
         .alert(String(localized: "文字水印"), isPresented: $writing) {
             TextField(String(localized: "例如 © 你的名字"), text: $text)
             Button(String(localized: "取消"), role: .cancel) {}
-            Button(String(localized: "做好")) { if let data = Watermark.textMark(text), let id = shelf.add(data) { place(id) } }
+            Button(String(localized: "做好")) { if let data = Watermark.textMark(text) { add(data) } }
         }
-        .confirmationDialog(String(localized: "从水印库删除这个水印？"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                            titleVisibility: .visible) {
-            Button(String(localized: "删除"), role: .destructive) { if let id = removing { shelf.delete(id) }; removing = nil }
-        } message: { Text(String(localized: "已经放上去的照片不再显示它。")) }
     }
 
     private func markTile(_ id: UUID) -> some View {
@@ -386,10 +388,24 @@ struct WatermarkPanel: View {
             .background(Color(white: 0.35), in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "水印 \((shelf.marks.firstIndex(of: id) ?? 0) + 1)"))
         .contextMenu { Button(role: .destructive) { removing = id } label: { Label(String(localized: "从水印库删除"), systemImage: "trash") } }
+        .confirmationDialog(String(localized: "从水印库删除这个水印？"), isPresented: Binding(get: { removing == id }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible) {
+            Button(String(localized: "删除"), role: .destructive) { shelf.delete(id) }
+        } message: { Text(String(localized: "已经放上去的照片不再显示它。")) }
+    }
+
+    private func add(_ data: Data?) {
+        if let data, let id = shelf.add(data) { place(id) } else { model.libraryMessage = String(localized: "这张图没能做成水印：读不了，或者手机空间不够") }
     }
 
     private func place(_ id: UUID) {
+        // Onto the chosen one when its picture is gone, in its corner and size.
+        if var p = current, shelf.image(p.mark) == nil {
+            p.mark = id
+            return update(p.placed(margin: 0.04, aspect: shelf.aspect(id)))
+        }
         guard placements.count < Watermark.maxPerPhoto else { model.libraryMessage = String(localized: "一张照片最多 \(Watermark.maxPerPhoto) 个水印"); return }
         let p = WatermarkPlacement(mark: id, size: 0.25).placed(margin: 0.04, aspect: shelf.aspect(id))
         model.edit { r in r.watermarks = (r.watermarks ?? []) + [p] }
@@ -417,7 +433,7 @@ struct WatermarkPanel: View {
                      range: 0.05...1, rest: 1, text: { String(format: "%.0f%%", $0 * 100) })
         FinishSlider(title: String(localized: "旋转"), value: Binding(get: { p.rotation }, set: { v in var q = p; q.rotation = v.rounded(); update(q) }),
                      range: -180...180, rest: 0, text: { String(format: "%.0f°", $0) })
-        ChipRow(title: String(localized: "冲印"), options: [("", String(localized: "成片")), ("film", String(localized: "底片"))],
+        ChipRow(title: String(localized: "冲印"), options: [("", String(localized: "成片")), ("film", String(localized: "底片（曝光前）"))],
                 selected: p.stage ?? "") { st in var q = p; q.stage = st.isEmpty ? nil : st; update(q) }
         if p.onFilm {
             Note(String(localized: "底片水印在胶片曝光前就印进画面，会带上这卷胶片的颗粒、光晕和颜色，像拍进去的一样。白色按比中灰亮 2.5 档曝光。"))
@@ -425,6 +441,10 @@ struct WatermarkPanel: View {
         ChipRow(title: String(localized: "颜色"), options: [("", String(localized: "原样")), ("white", String(localized: "白色")), ("black", String(localized: "黑色"))], selected: p.fill ?? "") { f in
             var q = p; q.fill = f.isEmpty ? nil : f; update(q)
         }
+        removeButton(p)
+    }
+
+    private func removeButton(_ p: WatermarkPlacement) -> some View {
         Button(role: .destructive) {
             model.edit { r in r.watermarks = (r.watermarks ?? []).filter { $0.id != p.id } }
             chosen = nil

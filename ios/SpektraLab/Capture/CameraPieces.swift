@@ -3,6 +3,7 @@
 
 import AVFoundation
 import AVKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -100,6 +101,48 @@ struct CameraPreview: UIViewRepresentable {
         view.pinch = pinch
         view.blocked = blocked
         view.preview.videoGravity = fit ? .resizeAspect : .resizeAspectFill
+    }
+}
+
+/// The camera taken away (a call, another window beside this one, heat) or its session failed: said over the
+/// viewfinder instead of a frozen picture, and taken back when it can be.
+struct CameraInterruptions: ViewModifier {
+    let session: AVCaptureSession
+    let active: Bool
+    @Binding var problem: String?
+    let restart: () async -> Void
+
+    private func on(_ name: Notification.Name) -> some Publisher<Notification, Never> {
+        NotificationCenter.default.publisher(for: name, object: session).receive(on: DispatchQueue.main)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(on(AVCaptureSession.wasInterruptedNotification)) { note in
+                let reason = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int)
+                    .flatMap(AVCaptureSession.InterruptionReason.init(rawValue:))
+                NSLog("SpektraLab capture: interrupted (%d)", reason?.rawValue ?? -1)
+                switch reason {
+                case .videoDeviceInUseByAnotherClient, .audioDeviceInUseByAnotherClient:
+                    problem = String(localized: "相机正被别的 App 或通话占用，结束后会自动恢复")
+                case .videoDeviceNotAvailableWithMultipleForegroundApps:
+                    problem = String(localized: "分屏时系统不让用相机，把 Spektra Cam 放到全屏再拍")
+                case .videoDeviceNotAvailableDueToSystemPressure:
+                    problem = String(localized: "手机太热，系统暂停了相机，凉一会儿会自动恢复")
+                default: break           // in the background: it comes back by itself
+                }
+            }
+            .onReceive(on(AVCaptureSession.interruptionEndedNotification)) { _ in problem = nil }
+            .onReceive(on(AVCaptureSession.runtimeErrorNotification)) { note in
+                let error = note.userInfo?[AVCaptureSessionErrorKey] as? AVError
+                NSLog("SpektraLab capture: session error %@", String(describing: error))
+                // The media services restarted under the app: the session only has to be started again.
+                if error?.code == .mediaServicesWereReset {
+                    if active { Task { await restart() } }
+                } else if active, problem == nil {
+                    problem = String(localized: "相机出错了，回到图库再打开一次：\(error?.localizedDescription ?? "")")
+                }
+            }
     }
 }
 
@@ -223,7 +266,7 @@ struct PaperMenu: View, @MainActor Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "相纸：\(title)，点按更换"))
+        .accessibilityLabel(String(localized: "\(title)，点按更换"))
         .anchoredPanel(isPresented: $open, anchored: LabLayout.isWide(windowSize.width),
                        arrowEdge: .top) {        // the chip sits under the viewfinder: open above it
             PaperSheet(current: current, papers: papers, recommended: recommended,
@@ -269,12 +312,13 @@ struct FormatSheet: View {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(mode.title).foregroundStyle(Color.labCream)
-                                            Text(mode.detail).font(.caption).foregroundStyle(.secondary)
+                                            Text(mode.detail).font(.caption).foregroundStyle(Color.labCream.opacity(0.5))
                                         }
                                         Spacer()
                                         if isOn(mode) { Image(systemName: "checkmark").foregroundStyle(Color.labRed) }
                                     }
                                 }
+                                .accessibilityAddTraits(isOn(mode) ? .isSelected : [])
                             }
                         } header: {
                             Text(title)
@@ -330,6 +374,7 @@ struct PaperSheet: View {
                 if paper.id == current { Image(systemName: "checkmark").foregroundStyle(Color.labRed) }
             }
         }
+        .accessibilityAddTraits(paper.id == current ? .isSelected : [])
     }
 }
 

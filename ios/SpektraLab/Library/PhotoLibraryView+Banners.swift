@@ -82,24 +82,29 @@ extension PhotoLibraryView {
     }
 
     func clipboardBanner(_ recipe: PhotoRecipe) -> some View {
-        HStack(spacing: 8) {
+        let parts = model.clipboardGroups.count == RecipeGroup.allCases.count ? String(localized: "全部内容")
+            : String(localized: "\(model.clipboardGroups.count) 项内容")
+        return HStack(spacing: 8) {
             Image(systemName: "doc.on.doc.fill")
                 .font(.system(.caption2, weight: .semibold))
                 .foregroundStyle(Color.labCream.opacity(0.58))
-            Text(String(localized: "剪贴板配方"))
-                .font(.system(.caption2, weight: .semibold))
-                .foregroundStyle(Color.labCream.opacity(0.48))
-            Text(model.filmName(for: recipe.filmID))
-                .font(.system(.caption, weight: .semibold))
-                .foregroundStyle(Color.labCream.opacity(0.92))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .accessibilityHidden(true)
+            // The hint under the name: in one row a small phone cut both.
+            VStack(alignment: .leading, spacing: 1) {
+                Text(String(localized: "已复制配方 · \(model.filmName(for: recipe.filmID))"))
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundStyle(Color.labCream.opacity(0.92))
+                    .minimumScaleFactor(0.75)
+                Text(selecting ? String(localized: "选好后点下方粘贴") : String(localized: "长按照片粘贴"))
+                    .font(.system(.caption2, weight: .medium))
+                    .foregroundStyle(Color.labCream.opacity(0.5))
+            }
+            .lineLimit(1)
             Spacer(minLength: 0)
             // Which parts a paste writes (选择性复制): all of them, or how many.
             Button { choosingPasteParts = true } label: {
                 HStack(spacing: 3) {
-                    Text(model.clipboardGroups.count == RecipeGroup.allCases.count ? String(localized: "全部内容")
-                         : String(localized: "\(model.clipboardGroups.count) 项内容"))
+                    Text(parts)
                     Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
                 }
                 .font(.system(.caption2, weight: .semibold))
@@ -108,10 +113,7 @@ extension PhotoLibraryView {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "选择粘贴哪些内容"))
-            Text(selecting ? String(localized: "选好后点下方粘贴") : String(localized: "长按照片粘贴"))
-                .font(.system(.caption2, weight: .medium))
-                .foregroundStyle(Color.labCream.opacity(0.5))
-                .lineLimit(1)
+            .accessibilityValue(parts)
             Button { model.clearClipboard() } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(.callout))
@@ -123,7 +125,7 @@ extension PhotoLibraryView {
             .accessibilityLabel(String(localized: "清除复制的配方"))
         }
         .padding(.horizontal, 13)
-        .frame(height: 40)
+        .frame(minHeight: 44)
         .labGlass(in: Capsule())
     }
 }

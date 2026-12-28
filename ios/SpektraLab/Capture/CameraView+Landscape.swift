@@ -439,7 +439,8 @@ extension CameraView {
             }
             .foregroundStyle(Color.labCream)
             .padding(.horizontal, compact ? 12 : 16)
-            .frame(minWidth: compact ? nil : 220, minHeight: 48)      // Camera's mode row is 220 pt wide
+            // Camera's mode row is 220 pt wide; a phone under 400 pt has less left beside the two buttons (68 + 2 × 56).
+            .frame(minWidth: compact ? nil : min(220, windowSize.width - 180), minHeight: 48)
             // As Camera: the middle (its mode row) is glass, the round buttons round it are flat. On the iPad no surface.
             .labGlassInteractive(!bare, in: Capsule())
             .contentShape(Capsule())
@@ -452,7 +453,7 @@ extension CameraView {
 extension View {
     /// The controls under the picture while a panel rises over them: they sink and fade, and take no taps.
     func sinking(_ on: Bool) -> some View {
-        opacity(on ? 0 : 1).offset(y: on ? 60 : 0).allowsHitTesting(!on)
+        opacity(on ? 0 : 1).offset(y: on ? 60 : 0).allowsHitTesting(!on).accessibilityHidden(on)
     }
 }
 

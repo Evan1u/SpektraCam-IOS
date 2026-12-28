@@ -30,16 +30,25 @@ struct Frame {
 // reverses rows, bit 1 columns). A frame that is not the visible area turned, or a crop not inside it, is left whole.
 void crop_turned(spk::io::DecodedRaw &decoded, long W, long H, long x0, long y0, long cw, long ch, int flip);
 
-void camera_crop(spk::io::DecodedRaw &decoded, const libraw_image_sizes_t &sizes) {
+struct Inset { long x = 0, y = 0, width = 0, height = 0; };
+
+/// The crop's rectangle in the visible area; the whole of that where the file has none that fits.
+Inset inset_of(const libraw_image_sizes_t &sizes) {
     const auto &c = sizes.raw_inset_crops[0];
     const long W = sizes.width, H = sizes.height;
-    const long x0 = long(c.cleft) - sizes.left_margin, y0 = long(c.ctop) - sizes.top_margin;
-    const long cw = c.cwidth, ch = c.cheight;
+    const Inset crop{long(c.cleft) - sizes.left_margin, long(c.ctop) - sizes.top_margin, c.cwidth, c.cheight};
+    const bool fits = c.cleft != 0xFFFF && crop.width > 0 && crop.height > 0 && crop.x >= 0 && crop.y >= 0
+        && crop.x + crop.width <= W && crop.y + crop.height <= H;
+    return fits ? crop : Inset{0, 0, W, H};
+}
+
+void camera_crop(spk::io::DecodedRaw &decoded, const libraw_image_sizes_t &sizes) {
+    const long W = sizes.width, H = sizes.height;
+    const auto [x0, y0, cw, ch] = inset_of(sizes);
     const int flip = sizes.flip;
     const bool turned = flip & 4;
     const long ow = turned ? H : W, oh = turned ? W : H;
-    const bool fits = c.cleft != 0xFFFF && cw > 0 && ch > 0 && x0 >= 0 && y0 >= 0 && x0 + cw <= W && y0 + ch <= H;
-    if (!fits || (cw == W && ch == H)) return;
+    if (cw == W && ch == H) return;
     // A half-size decode (`half_size`) is the frame at (n + 1) / 2 a side: the crop is halved with it.
     long s = 0;
     if (long(decoded.width) == ow && long(decoded.height) == oh) s = 1;
@@ -205,6 +214,17 @@ SPKLibRawFrameRef SPKLibRawDecode(NSData *data, NSString *filenameExtension, NSI
     if (width) *width = frame->width;
     if (height) *height = frame->height;
     return frame;
+}
+
+BOOL SPKLibRawSize(NSData *data, NSInteger *width, NSInteger *height) {
+    auto raw = std::make_unique<spk::io::detail::CameraLibRaw>();
+    if (data.length == 0 || raw->open_buffer(data.bytes, data.length) != LIBRAW_SUCCESS) return NO;
+    const auto &sizes = raw->imgdata.sizes;
+    const Inset shown = inset_of(sizes);
+    const bool turned = sizes.flip & 4;
+    *width = turned ? shown.height : shown.width;
+    *height = turned ? shown.width : shown.height;
+    return *width > 0 && *height > 0;
 }
 
 const float *SPKLibRawFramePixels(SPKLibRawFrameRef frame) {

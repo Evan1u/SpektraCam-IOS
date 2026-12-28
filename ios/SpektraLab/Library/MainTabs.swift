@@ -46,12 +46,15 @@ struct MainTabs: View {
                     .offset(x: place == .table && !reduceMotion ? -w * 0.3 : 0)
                     .overlay { Color.black.opacity(place == .table ? 0.35 : 0).ignoresSafeArea().allowsHitTesting(false) }
                     .allowsHitTesting(place == .library)
+                    .unheard(place != .library)
                 if mounted.contains(.table) {
                     LightTablePane(model: model, close: { go(.library) }, active: live == .table)
+                        .frame(minWidth: 0, maxWidth: .infinity)      // as below
                         .background(LabBackdrop().ignoresSafeArea())
                         .offset(x: place == .table || reduceMotion ? 0 : w)
                         .opacity(place == .table || !reduceMotion ? 1 : 0)
                         .allowsHitTesting(place == .table)
+                        .unheard(place != .table)
                         .zIndex(1)
                 }
                 if mounted.contains(.camera) {
@@ -59,12 +62,16 @@ struct MainTabs: View {
                         Color.black.ignoresSafeArea()
                         CameraView(model: model, close: closeCamera, active: live == .camera)
                     }
+                    // The window's width whatever its rows need: a page 400 pt wide at least widened the stack on a
+                    // narrower phone, and the wall under it was laid out past the right edge.
+                    .frame(minWidth: 0, maxWidth: .infinity)
                     // The folded Duo: the camera's settings column stands in the status bar strip, so the page reaches
                     // into it (a moving page takes taps only inside its own frame; the column alone reaching out did not).
                     .ignoresSafeArea(edges: LabLayout.cameraInStrip(width: geo.size.width, trailing: geo.safeAreaInsets.trailing) ? .trailing : [])
                     .offset(y: place == .camera || reduceMotion ? 0 : h)
                     .opacity(place == .camera || !reduceMotion ? 1 : 0)
                     .allowsHitTesting(place == .camera)
+                    .unheard(place != .camera)
                     .zIndex(2)
                 }
             }
@@ -97,4 +104,10 @@ struct MainTabs: View {
             if wanted { model.cameraRequested = false; openCamera() }
         }
     }
+}
+
+private extension View {
+    /// A page VoiceOver passes over. In a container of its own: the plain modifier, false for the page that is up,
+    /// takes back every `accessibilityHidden(true)` inside it.
+    func unheard(_ on: Bool) -> some View { accessibilityElement(children: .contain).accessibilityHidden(on) }
 }

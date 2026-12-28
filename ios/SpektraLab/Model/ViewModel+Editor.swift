@@ -30,6 +30,15 @@ extension ViewModel {
 
     /// The cheapest work that brings the canvas to the new look.
     func respond(from a: PhotoRecipe, to b: PhotoRecipe) {
+        if b.exposureMethod == PhotoRecipe.newPhotoMeter, b.exposureMethod != a.exposureMethod,
+           let id = editingPhotoID, editingPhoto?.cameraEV == nil {
+            Task {          // developed by the safe meter until what the camera metered is known
+                await ensureCameraEV(id, for: b)
+                guard editingPhotoID == id, editingPhoto?.cameraEV != nil else { return }
+                paramsDirty = true
+                scheduleRender()
+            }
+        }
         if a.noFilm != b.noFilm || a.sceneBalance != b.sceneBalance || a.repairs != b.repairs
             || (b.noFilm != true && a.filmLocals != b.filmLocals) {
             reloadPreviewForFilmEffect()     // the film edge may have gone with it: decode the frame again
@@ -73,13 +82,17 @@ extension ViewModel {
         scheduleRender()
     }
 
-    /// One spelling for every look: defaults stored as nil (so undo and "edited" compare equal looks
-    /// as equal), and the stock and gate rules held.
+    /// One spelling for every look: defaults stored as nil (so undo and "edited" compare equal looks as equal), and the
+    /// stock rules held. What this photo's gate cannot do (a date on a panorama) stays in the look and off the wire:
+    /// dropped here, it was gone for the next crop, undo or photo too.
     func normalized(_ input: PhotoRecipe) -> PhotoRecipe {
         var r = input
         r.params = r.normalizedParams
-        if !films.isEmpty, !films.contains(where: { $0.id == r.filmStock }) { r.filmStock = StockCatalog.defaultFilm }
-        if !papers.isEmpty, !papers.contains(where: { $0.id == r.printStock }) { r.printStock = StockCatalog.defaultPaper }
+        // By the catalogue, not the pickers' lists: with 实验性功能 off a photo keeps the held-back film it was developed on.
+        if !catalog.films.isEmpty {
+            if catalog.stock(r.filmStock)?.support != .film { r.filmStock = StockCatalog.defaultFilm }
+            if catalog.stock(r.printStock)?.support != .paper { r.printStock = StockCatalog.defaultPaper }
+        }
         // A black-and-white film prints on its silver paper, a colour one on colour paper.
         if !catalog.canPrint(film: r.filmStock, on: r.printStock), let own = catalog.ownPaper(of: r.filmStock) {
             r.printStock = own
@@ -87,16 +100,9 @@ extension ViewModel {
         if r.overscanFormat != FilmGateCatalog.automaticID, FilmGateCatalog.gate(id: r.overscanFormat) == nil {
             r.overscanFormat = FilmGateCatalog.automaticID
         }
-        let gate = FilmGateCatalog.resolve(selection: r.overscanFormat, imageAspect: naturalAspect)
-        if gate.isSquare { r.stripOrientation = FilmStripOrientation.automatic.rawValue }
-        if !gate.supportsDateBack {
-            r.dateBackEnabled = false
-            r.dateBackPlacement = DateBackPlacement.frame.rawValue
-        }
-        if !r.filmBorderEnabled, r.dateBackPlacement == DateBackPlacement.rebate.rawValue {
-            r.dateBackPlacement = DateBackPlacement.frame.rawValue
-        }
-        if r.adjustments?.isNeutral == true { r.adjustments = nil }
+        // Not `isNeutral`: a LUT switched off, at 0 % or gone from the shelf and 暗角's midpoint before its amount draw
+        // nothing and stay the photo's. Dropped here, their own controls sprang back under the finger.
+        if r.adjustments == Adjustments() { r.adjustments = nil }
         if r.paperGrade == PaperGrade.standard { r.paperGrade = nil }
         if r.edgeText?.isEmpty == true { r.edgeText = nil }
         if r.antihalationRemoved == false { r.antihalationRemoved = nil }
@@ -120,7 +126,6 @@ extension ViewModel {
         if r.noFilm == true {
             r.hdr = nil                     // no film, no film highlights to lift
             r.filmBorderEnabled = false     // nor a film edge
-            if r.dateBackPlacement == DateBackPlacement.rebate.rawValue { r.dateBackPlacement = DateBackPlacement.frame.rawValue }
         } else { r.noFilm = nil }
         return r
     }
@@ -164,29 +169,51 @@ extension ViewModel {
 
     var overscanFormat: String { recipe.overscanFormat }
 
-    var stripOrientation: FilmStripOrientation { FilmStripOrientation(rawValue: recipe.stripOrientation) ?? .automatic }
+    /// A square frame has no direction.
+    var stripOrientation: FilmStripOrientation {
+        selectedGate.isSquare ? .automatic : FilmStripOrientation(rawValue: recipe.stripOrientation) ?? .automatic
+    }
 
     var dateBackEnabled: Bool { recipe.dateBackEnabled }
 
     var dateBackStyle: DateBackStyle { DateBackStyle(rawValue: recipe.dateBackStyle) ?? .lcd }
 
+    var dateBackOrder: DateBackOrder { DateBackOrder(rawValue: recipe.dateOrder ?? "") ?? .japan }
+
     var dateBackPlacement: DateBackPlacement { DateBackPlacement(rawValue: recipe.dateBackPlacement) ?? .frame }
 
     var dateBackCorner: DateBackCorner { DateBackCorner(rawValue: recipe.dateBackCorner) ?? .br }
 
+    /// The film itself is what is seen: a slide, or a negative with 扫描底片 on. No paper, no enlarger.
+    var isScanned: Bool { catalog.isSlide(filmStock) || recipe.isOn(.scanFilm) }
+
     /// A black-and-white film printed on a silver paper: the grade applies.
-    var isSilverPrint: Bool { catalog.isMonochrome(filmStock) && catalog.isMonochrome(printStock) }
+    var isSilverPrint: Bool { isPrinted(recipe) && catalog.isMonochrome(filmStock) && catalog.isMonochrome(printStock) }
 
     func canPrint(on paper: String) -> Bool { catalog.canPrint(film: filmStock, on: paper) }
 
     // The controls' setters, each one `edit`. Kept so the pages read as before.
-    func parameterChanged(_ key: String, _ value: Double) { edit { $0.params[key] = value } }
+    func parameterChanged(_ key: String, _ value: Double) {
+        edit {
+            $0.params[key] = value
+            // One of the two at a time, as the Mac app: with both on the scan won and the other switch did nothing.
+            if value >= 0.5, key == FilmParam.scanFilm.key { $0.params[FilmParam.digitalIntermediate.key] = 0 }
+            if value >= 0.5, key == FilmParam.digitalIntermediate.key { $0.params[FilmParam.scanFilm.key] = 0 }
+        }
+    }
 
     func setAdjustments(_ a: Adjustments) { edit { $0.adjustments = a } }
 
+    /// LUT `id` got another encoding, was deleted or came back; the looks with it are the same: draw the open photo again
+    /// and develop the wall's.
+    func lutChanged(_ id: String) {
+        if adjustments.lut?.id == id { runLayer2(); refreshHDR() }
+        for photo in library where photo.recipe.adjustments?.lut.map({ $0.id == id && $0.acts }) == true { queueDevelop(photo.id) }
+    }
+
     func setPaperGrade(_ g: String) { edit { $0.paperGrade = g } }
 
-    func setEdgeText(_ t: String) { edit { $0.edgeText = String(t.trimmingCharacters(in: .whitespaces).prefix(24)) } }
+    func setEdgeText(_ t: String) { edit { $0.edgeText = t } }
 
     func setAntihalationRemoved(_ on: Bool) { edit { $0.antihalationRemoved = on } }
 
@@ -244,7 +271,8 @@ extension ViewModel {
         recipe = normalized(stored)
     }
 
-    func openLibraryPhoto(_ id: UUID) async {
+    /// `fades`: the editor fades in over the wall. Under 查看 it is there at once, and that page goes off it.
+    func openLibraryPhoto(_ id: UUID, fades: Bool = true) async {
         guard libraryBusy == nil,
               let photo = library.first(where: { $0.id == id }) else {
             NSLog("SpektraLab open: refused (busy: %@)", libraryBusy ?? "no")
@@ -256,13 +284,14 @@ extension ViewModel {
             return
         }
         libraryBusy = String(localized: "正在打开 \(photo.name)…")
+        editor.openingPhotoID = id
+        defer { editor.openingPhotoID = nil }
         let openStarted = CACurrentMediaTime()
         func lap(_ what: String) { NSLog("SpektraLab timing open: %@ at %.0f ms", what, (CACurrentMediaTime() - openStarted) * 1000) }
         // No stand-in picture while opening (the owner, 2026-12-03: the kept develop flashing before the canvas felt
         // disjointed); an open takes ~0.3 s, the viewer's 编辑 spinner or the wall's 正在打开 covers it.
-        defer { openingPreview = nil }
         // The last photo's picture must not show for this one.
-        renderTask?.cancel()
+        cancelRender()
         show(nil)
         // Develops already running on the engine's one session finish first (new ones refuse while `libraryBusy`).
         while editor.thumbnailRenders > 0 { try? await Task.sleep(nanoseconds: 15_000_000) }
@@ -270,26 +299,26 @@ extension ViewModel {
         await ensureCameraEV(id)
         apply(photo.recipe)
         crop = photo.crop ?? FrameCrop()
-        dateStampDate = photo.createdAt
-        shootingDataText = "1/125  F2.8  ISO 400  50mm"
         do {
             lap("camera EV")
             let data = try await originalData(for: photo)
             lap("read \(data.count / 1_048_576) MB")
+            editor.stamp = await stamp(of: photo, data: data)
             let hint = photo.typeIdentifier.flatMap(UTType.init)
             try await loadPhoto(data: data, typeHint: hint, name: photo.name, cacheID: id)
             lap("loaded and rendered")
             // As normalised against this photo, so opening and closing it untouched is no edit.
             editingBaseRecipe = recipe
             editingBaseCrop = crop
-            editingPhotoID = id
+            withTransaction(\.disablesAnimations, !fades) { editingPhotoID = id }
             resetHistory()
             libraryBusy = nil
             libraryMessage = nil
         } catch {
             libraryBusy = nil
-            libraryMessage = String(localized: "无法打开 \(photo.name)：\(error.localizedDescription)")
-            state = .failed(error.localizedDescription)
+            let why = words(error)
+            libraryMessage = String(localized: "无法打开 \(photo.name)：\(why)")
+            state = .failed(why)
         }
     }
 
@@ -309,8 +338,12 @@ extension ViewModel {
             library[index].isEdited = library[index].isEdited || changed
         }
         saveLibraryManifest()
-        renderTask?.cancel()
+        cancelRender()
+        editor.closedPhotoID = id
         editingPhotoID = nil
+        dropDetail()
+        estimateTask?.cancel()
+        estimateTiles = nil
         settled = nil
         undoStack = []
         redoStack = []
@@ -318,21 +351,21 @@ extension ViewModel {
         libraryMessage = nil
         // Only a changed photo is developed again (the owner: closing an untouched photo redid its thumbnail, and that
         // also made its large develop stale). Its thumbnail and large develop together, in the background, through the
-        // develop queue — nothing blocks the wall. A batch export refreshes its own after the batch (`exportPhotos`).
-        if changed && !batchExporting { queueDevelop(id) }
+        // develop queue — nothing blocks the wall.
+        if changed { queueDevelop(id) }
     }
 
     /// Copy one photo's look for the paste action. The recipe is also written
     /// to the app's own clipboard (and the system pasteboard as JSON), so it
     /// survives a relaunch without reading the user's pasteboard unasked.
     func copyRecipe(from id: UUID) {
-        guard var photo = library.first(where: { $0.id == id }) else { return }
-        photo.recipe.repairs = nil         // the photo's own specks, not part of the look
-        clipboardRecipe = photo.recipe
+        // The open photo's as it is now: the library has it as it was before these edits until the editor closes.
+        guard let look = (id == editingPhotoID ? currentRecipe : library.first { $0.id == id }?.recipe)?.look else { return }
+        clipboardRecipe = look
         recipeSourcePhotoID = id
-        saveClipboardRecipe(photo.recipe)
-        libraryMessage = String(localized: "已复制 \(filmName(for: photo.recipe.filmID)) 配方")
-        if let data = try? JSONEncoder().encode(photo.recipe) {
+        saveClipboardRecipe(look)
+        libraryMessage = String(localized: "已复制 \(filmName(for: look.filmID)) 配方")
+        if let data = try? JSONEncoder().encode(look) {
             UIPasteboard.general.string = "spektralab-recipe:v1:" + data.base64EncodedString()
         }
     }

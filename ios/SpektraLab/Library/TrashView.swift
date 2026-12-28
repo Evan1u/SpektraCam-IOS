@@ -24,9 +24,10 @@ struct TrashView: View {
                 .padding(.horizontal, 3)
                 .padding(.bottom, 90)
             }
+            .staysInContent()
             .overlay {
                 if model.trash.isEmpty {
-                    Text(String(localized: "最近删除是空的")).font(.headline).foregroundStyle(.secondary)
+                    Text(String(localized: "最近删除是空的")).font(.headline).foregroundStyle(Color.labDim)
                 }
             }
             .overlay(alignment: .bottom) { if !model.trash.isEmpty { actions } }
@@ -43,17 +44,10 @@ struct TrashView: View {
                     }
                 }
             }
-            .confirmationDialog(String(localized: "永久删除 \(targets.count) 张？"), isPresented: $confirmingDelete, titleVisibility: .visible) {
-                Button(String(localized: "永久删除 \(targets.count) 张"), role: .destructive) {
-                    model.purgeTrash(targets)
-                    selected = []
-                }
-            } message: {
-                Text(String(localized: "原片、配方和裁剪都会删掉，不能恢复。已经在“照片”里的原片和成片不受影响。"))
-            }
         }
         .tint(Color.labRed)
         .labSheetBackground()
+        .libraryNote(model)
     }
 
     private func tile(_ item: TrashedPhoto) -> some View {
@@ -63,8 +57,9 @@ struct TrashView: View {
         } label: {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
-                .overlay { Image(uiImage: item.photo.thumbnail).resizable().scaledToFill() }
+                .overlay { WallPicture(picture: item.photo.thumbnail, side: 150) }
                 .clipped()
+                .contentShape(Rectangle())      // clipping leaves the picture's cut-off sides taking taps, over the next tile
                 .opacity(on ? 0.6 : 1)
                 .overlay(alignment: .bottomLeading) {
                     Text(String(localized: "\(model.daysLeft(item)) 天"))
@@ -100,7 +95,16 @@ struct TrashView: View {
             Button { confirmingDelete = true } label: {
                 Text(selected.isEmpty ? String(localized: "全部删除") : String(localized: "删除 \(selected.count) 张"))
                     .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
-                    .background(Color.white.opacity(0.1), in: Capsule()).foregroundStyle(Color.labCream)
+                    .background(Color.labInk.opacity(0.72), in: Capsule())      // as 底片's bar, over bright photos
+                    .labGlassInteractive(in: Capsule()).foregroundStyle(Color.labCream)
+            }
+            .confirmationDialog(String(localized: "永久删除 \(targets.count) 张？"), isPresented: $confirmingDelete, titleVisibility: .visible) {
+                Button(String(localized: "永久删除 \(targets.count) 张"), role: .destructive) {
+                    model.purgeTrash(targets)
+                    selected = []
+                }
+            } message: {
+                Text(String(localized: "原片、配方和裁剪都会删掉，不能恢复。已经在“照片”里的原片和成片不受影响。"))
             }
         }
         .buttonStyle(.plain)

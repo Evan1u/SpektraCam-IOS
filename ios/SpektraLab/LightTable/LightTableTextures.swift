@@ -274,13 +274,14 @@ final class LightTableTextures {
         else { return nil }
         ctx.interpolationQuality = .high
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let t = renderer.texture(from: buffer, width: w, height: h, bytesPerRow: rowBytes, debugName: "film") else { return nil }
+        guard let t = GPUWork.run({ renderer.texture(from: buffer, width: w, height: h, bytesPerRow: rowBytes, debugName: "film") })
+        else { return nil }
         return (t, w, h)
     }
 
     /// The developed picture on disk, its long edge `edge` at most.
     nonisolated private static func read(_ source: LightTableSource, edge: Int) -> CGImage? {
-        guard case .picture(let url) = source,
+        guard case .picture(let url, _) = source,
               let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
         else { return nil }
         let options: [CFString: Any] = [

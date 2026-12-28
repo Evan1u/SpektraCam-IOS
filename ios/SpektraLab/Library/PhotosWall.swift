@@ -1,7 +1,6 @@
-//  PhotosWall.swift — the system Photos library as a wall, newest first, by album. Thumbnails load
-//  as cells come on screen, so a library of tens of thousands scrolls like a small one; the wall
-//  follows changes made in Photos while it is open. A photo with a SpektraLab look shows its
-//  developed thumbnail and its film.
+//  PhotosWall.swift — 系统相册: the system's Photos library on the wall (`PhotoGrid`), newest first, by album. Pictures are
+//  asked for as tiles come on screen, so a library of tens of thousands scrolls like a small one; the wall follows
+//  changes made in Photos while it is open. A photo with a SpektraLab look shows its developed picture and its film.
 
 import Photos
 import SwiftUI
@@ -11,14 +10,18 @@ struct PhotoAlbum: Identifiable, Hashable {
     let id: String              // "" for all photos, else the collection's local identifier
     let title: String
     let symbol: String
+
+    static let all = PhotoAlbum(id: "", title: String(localized: "全部照片"), symbol: "photo.on.rectangle")
 }
 
 @MainActor
 final class PhotosFeed: NSObject, ObservableObject, PHPhotoLibraryChangeObserver {
+    /// One for the app: the wall is made anew after the editor, and finds the album as it was.
+    static let shared = PhotosFeed()
     @Published private(set) var assets: PHFetchResult<PHAsset>?
     @Published private(set) var denied = false
     @Published private(set) var albums: [PhotoAlbum] = []
-    @Published var album = PhotoAlbum(id: "", title: String(localized: "全部照片"), symbol: "photo.on.rectangle")
+    @Published var album = PhotoAlbum.all
     let images = PHCachingImageManager()
     private var observing = false
     /// Told after Photos changed (the wall uses it to drop entries of deleted photos).
@@ -43,14 +46,14 @@ final class PhotosFeed: NSObject, ObservableObject, PHPhotoLibraryChangeObserver
         } else if let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [album.id], options: nil).firstObject {
             assets = PHAsset.fetchAssets(in: c, options: options)
         } else {
-            album = PhotoAlbum(id: "", title: String(localized: "全部照片"), symbol: "photo.on.rectangle")
+            album = .all
             assets = PHAsset.fetchAssets(with: options)
         }
     }
 
     /// Favourites, RAW and the camera's own smart albums first, then the person's albums.
     private static func listAlbums() -> [PhotoAlbum] {
-        var out = [PhotoAlbum(id: "", title: String(localized: "全部照片"), symbol: "photo.on.rectangle")]
+        var out = [PhotoAlbum.all]
         let smart: [(PHAssetCollectionSubtype, String, String)] = [
             (.smartAlbumFavorites, String(localized: "个人收藏"), "heart"), (.smartAlbumRAW, "RAW", "r.square"),
             (.smartAlbumSelfPortraits, String(localized: "自拍"), "person.crop.square"), (.smartAlbumScreenshots, String(localized: "截屏"), "camera.viewfinder"),
@@ -77,62 +80,70 @@ final class PhotosFeed: NSObject, ObservableObject, PHPhotoLibraryChangeObserver
     deinit { PHPhotoLibrary.shared().unregisterChangeObserver(self) }
 }
 
-struct PhotosWall: View {
-    var model: ViewModel
-    @ObservedObject var feed: PhotosFeed
-    let selecting: Bool
-    @Binding var selected: [String]
-    /// Tiles a row: the library's pinch level.
-    var columnCount = 3
+extension PhotoLibraryView {
     // No slide selection here (taps and 全选 only, the owner's choice): each slide step looked photos up in the
-    // Photos library and was slow, and tile frames written back while a delete reshuffled the wall crashed SwiftUI.
-    private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: columnCount >= 7 ? 1 : 4, alignment: .top), count: columnCount)
+    // Photos library and was slow.
+    var albumWall: PhotoGrid {
+        let assets = photosFeed.denied ? nil : photosFeed.assets
+        guard let assets else {
+            return PhotoGrid(header: AnyView(top(0)), photos: .kept([]), level: level, foot: foot, face: { _, _ in TileFace(picture: .kept(UIImage())) },
+                             words: { _ in ("", "") }, section: { _, _ in 0 }, heading: { _, _ in "" }, tap: { _ in })
+        }
+        // One lookup per draw, not one scan of the library per tile.
+        let developed = Dictionary(model.library.compactMap { p in p.assetID.map { ($0, p) } }, uniquingKeysWith: { a, _ in a })
+        let chosen = Set(selectedAssets)
+        func date(_ i: Int) -> Date { assets.object(at: i).creationDate ?? .distantPast }
+        return PhotoGrid(
+            header: AnyView(top(assets.count)), photos: .album(assets, photosFeed.images), level: level, foot: foot,
+            face: { i, level in
+                let asset = assets.object(at: i), photo = developed[asset.localIdentifier]
+                // A photo with a look shows how it develops; the rest show the original.
+                var face = TileFace(picture: photo.map { .kept($0.thumbnail) } ?? .asset(asset))
+                face.selected = selecting ? chosen.contains(asset.localIdentifier) : nil
+                if let photo, level < 10 { face.edited = photo.isEdited }
+                if let photo, level < 5 { face.name = model.shortFilmName(for: photo.recipe.filmID) }
+                return face
+            },
+            large: { i in
+                guard let photo = developed[assets.object(at: i).localIdentifier] else { return nil }
+                return await large(photo.id)
+            },
+            words: { i in
+                let asset = assets.object(at: i)
+                return (developed[asset.localIdentifier].map { String(localized: "已冲洗，\(model.filmName(for: $0.recipe.filmID))") } ?? String(localized: "相册照片"),
+                        asset.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? "")
+            },
+            section: { Self.start(date($0), months: $1) }, heading: { Self.title(date($0), months: $1) }, counted: false,
+            tap: { i in
+                let id = assets.object(at: i).localIdentifier
+                if !selecting {
+                    Task { @MainActor in await model.openAsset(id) }
+                } else if let k = selectedAssets.firstIndex(of: id) {
+                    selectedAssets.remove(at: k)
+                } else {
+                    selectedAssets.append(id)
+                }
+            })
     }
 
-    var body: some View {
-        Group {
-            if feed.denied {
-                VStack(spacing: 10) {
-                    Text(String(localized: "没有相册权限")).font(.headline).foregroundStyle(Color.labCream)
-                    Text(String(localized: "在“设置 > Spektra Cam > 照片”里选“所有照片”，或把来源改回 Spektra Cam 图库。"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 60)
-            } else if let assets = feed.assets {
-                // One lookup per draw, not one scan of the library per cell.
-                let linked = Dictionary(model.library.compactMap { p in p.assetID.map { ($0, p) } },
-                                        uniquingKeysWith: { a, _ in a })
-                LazyVGrid(columns: columns, spacing: 4) {
-                    ForEach(0..<assets.count, id: \.self) { i in
-                        let asset = assets.object(at: i)
-                        let id = asset.localIdentifier
-                        AssetCell(asset: asset, linked: linked[id], model: model, images: feed.images,
-                                  selecting: selecting, isSelected: selected.contains(id))
-                            .onTapGesture {
-                                if selecting {
-                                    if let k = selected.firstIndex(of: id) { selected.remove(at: k) } else { selected.append(id) }
-                                } else {
-                                    Task { @MainActor in await model.openAsset(id) }
-                                }
-                            }
-                    }
-                }
-
-            } else {
-                ProgressView().tint(Color.labCream).frame(maxWidth: .infinity).padding(.vertical, 60)
+    /// Where the album's photos would be, before they are there.
+    @ViewBuilder var albumNote: some View {
+        if photosFeed.denied {
+            VStack(spacing: 10) {
+                Text(String(localized: "没有相册权限")).font(.headline).foregroundStyle(Color.labCream)
+                Text(String(localized: "在“设置 > Spektra Cam > 照片”里选“所有照片”，或把来源改回 Spektra Cam 图库。"))
+                    .font(.footnote)
+                    .foregroundStyle(Color.labDim)
+                    .multilineTextAlignment(.center)
             }
-        }
-        .task {
-            feed.onChange = { model.pruneDeletedAssets() }
-            await feed.load()
-            model.pruneDeletedAssets()
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 60)
+        } else if photosFeed.assets == nil {
+            ProgressView().tint(Color.labCream).frame(maxWidth: .infinity).padding(.vertical, 60)
+        } else if photosFeed.assets?.count == 0 {
+            empty(photosFeed.album.title, showAll: photosFeed.album == .all ? nil : { photosFeed.choose(.all) })
         }
     }
-
 }
 
 /// The album menu, for the wall's section header.
@@ -145,80 +156,17 @@ struct PhotoAlbumMenu: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: feed.album.symbol)
+                Image(systemName: feed.album.symbol).font(.system(size: 10, weight: .semibold))
                 Text(feed.album.title).lineLimit(1)
-                if let n = feed.assets?.count { Text("\(n)").foregroundStyle(Color.labCream.opacity(0.5)) }
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                if let n = feed.assets?.count { Text("\(n)").foregroundStyle(Color.labDim) }
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
             }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Color.labCream.opacity(0.85))
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(Color.white.opacity(0.06), in: Capsule())
+            .font(.system(.caption, weight: .semibold))
+            .foregroundStyle(Color.labCream.opacity(0.8))
+            .padding(.horizontal, 11)
+            .frame(height: 30)
+            .background(Color.white.opacity(0.07), in: Capsule())
         }
         .accessibilityLabel(String(localized: "相簿：\(feed.album.title)"))
-    }
-}
-
-private struct AssetCell: View {
-    let asset: PHAsset
-    let linked: LibraryPhoto?
-    var model: ViewModel
-    let images: PHCachingImageManager
-    let selecting: Bool
-    let isSelected: Bool
-    @State private var image: UIImage?
-
-    var body: some View {
-        Color.labPanel
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                // A photo with a look shows how it develops; the rest show the original.
-                if let shown = linked?.thumbnail ?? image {
-                    Image(uiImage: shown).resizable().scaledToFill()
-                }
-            }
-            .overlay(alignment: .bottomLeading) {
-                if let linked {
-                    HStack(spacing: 4) {
-                        if linked.isEdited { Circle().fill(Color.labRed).frame(width: 4, height: 4) }
-                        Text(model.shortFilmName(for: linked.recipe.filmID))
-                            .font(.system(.caption2, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.92))
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom))
-                }
-            }
-            .overlay { if isSelected { Color.labRed.opacity(0.12) } }
-            .overlay(alignment: .topTrailing) {
-                if selecting {
-                    ZStack {
-                        Circle().fill(isSelected ? Color.labRed : Color.black.opacity(0.28))
-                        Circle().strokeBorder(Color.white.opacity(isSelected ? 0 : 0.72), lineWidth: 1.5)
-                        if isSelected {
-                            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                        }
-                    }
-                    .frame(width: 22, height: 22)
-                    .padding(6)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.labRed, lineWidth: 2)
-                }
-            }
-            .contentShape(Rectangle())
-            .task(id: asset.localIdentifier) {
-                guard linked == nil else { return }
-                image = await PhotoAssets.thumbnail(asset, side: 300, manager: images)
-            }
-            .accessibilityLabel(linked.map { String(localized: "已冲洗，\(model.filmName(for: $0.recipe.filmID))") } ?? String(localized: "相册照片"))
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

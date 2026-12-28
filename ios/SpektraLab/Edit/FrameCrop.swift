@@ -6,7 +6,7 @@
 //  is normalised to the source size, so one crop serves the preview, the
 //  thumbnail and the full-size export.
 
-import CoreGraphics
+import CoreImage
 import Foundation
 
 struct FrameCrop: Codable, Equatable, Sendable {
@@ -53,6 +53,8 @@ struct FrameCrop: Codable, Equatable, Sendable {
     }
     var quarterTurns: Int { ((turns ?? 0) % 4 + 4) % 4 }
     var isOriented: Bool { quarterTurns != 0 || mirrored == true }
+    /// The straighten as it is seen: a mirror turns it round.
+    var shownAngle: Double { (mirrored == true ? -angle : angle) + 0 }
 
     /// The picture as seen turned a quarter clockwise (`by` 1) or anticlockwise (−1).
     func turned(_ by: Int) -> FrameCrop { var c = self; c.turns = ((quarterTurns + by) % 4 + 4) % 4; return c.tidied }
@@ -116,6 +118,19 @@ struct FrameCrop: Codable, Equatable, Sendable {
         (max(1, Int((width * source.width).rounded())), max(1, Int((height * source.height).rounded())))
     }
 
+    /// The size of the picture it leaves of a source this size, turned as it is shown.
+    func shownSize(source: CGSize) -> (width: Int, height: Int) {
+        let out = outputSize(source: source)
+        return quarterTurns % 2 == 0 ? out : (out.height, out.width)
+    }
+
+    /// How long the whole photograph (`aspect` wide for its height) must be for this to leave `edge` pixels of it on
+    /// the long side; at most twice that, a tiny crop's memory kept in bounds.
+    func sourceEdge(leaving edge: Int, aspect: Double) -> Int {
+        let source = CGSize(width: max(aspect, 0.01) * 10_000, height: 10_000), out = outputSize(source: source)
+        return Int((Double(edge) * min(2, max(source.width, source.height) / Double(max(out.width, out.height)))).rounded())
+    }
+
     /// The source point under a view point (both in source pixels, y down).
     func sourcePoint(_ v: CGPoint, in source: CGSize) -> CGPoint {
         let a = angle * .pi / 180, c = cos(a), s = sin(a)
@@ -166,41 +181,6 @@ struct FrameCrop: Codable, Equatable, Sendable {
         return outCtx.makeImage()
     }
 
-    /// Draws `image` through this crop by resampling each output pixel (bilinear, RGBA8): the way a keystone, which
-    /// no affine context transform can draw, is rendered.
-    private func sampled(_ image: CGImage, space: CGColorSpace) -> CGImage? {
-        let (w, h) = (image.width, image.height)
-        let source = CGSize(width: w, height: h)
-        let out = outputSize(source: source), r = rect(in: source)
-        guard let inCtx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
-                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
-              let outCtx = CGContext(data: nil, width: out.width, height: out.height, bitsPerComponent: 8,
-                                     bytesPerRow: out.width * 4, space: space,
-                                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
-              let inData = inCtx.data, let outData = outCtx.data else { return nil }
-        inCtx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))   // memory's first row is the top
-        nonisolated(unsafe) let src = inData.assumingMemoryBound(to: UInt8.self)
-        nonisolated(unsafe) let dst = outData.assumingMemoryBound(to: UInt8.self)
-        let ow = out.width, crop = self
-        DispatchQueue.concurrentPerform(iterations: out.height) { oy in
-            for ox in 0..<ow {
-                let p = crop.sourcePoint(CGPoint(x: r.minX + CGFloat(ox) + 0.5, y: r.minY + CGFloat(oy) + 0.5), in: source)
-                let fx = min(max(Float(p.x) - 0.5, 0), Float(w - 1)), fy = min(max(Float(p.y) - 0.5, 0), Float(h - 1))
-                let x0 = Int(fx), y0 = Int(fy), x1 = min(x0 + 1, w - 1), y1 = min(y0 + 1, h - 1)
-                let tx = fx - Float(x0), ty = fy - Float(y0)
-                let o = (oy * ow + ox) * 4
-                for k in 0..<3 {
-                    let a = Float(src[(y0 * w + x0) * 4 + k]), b = Float(src[(y0 * w + x1) * 4 + k])
-                    let c = Float(src[(y1 * w + x0) * 4 + k]), d = Float(src[(y1 * w + x1) * 4 + k])
-                    let top = a + (b - a) * tx, bottom = c + (d - c) * tx
-                    dst[o + k] = UInt8(min(max((top + (bottom - top) * ty).rounded(), 0), 255))
-                }
-                dst[o + 3] = 255
-            }
-        }
-        return outCtx.makeImage()
-    }
-
     /// Every corner of the rectangle is on the photograph.
     func fits(in source: CGSize) -> Bool {
         guard width >= Self.minSide / 2, height >= Self.minSide / 2 else { return false }
@@ -210,6 +190,18 @@ struct FrameCrop: Codable, Equatable, Sendable {
             let p = sourcePoint($0, in: source)
             return p.x >= -e && p.y >= -e && p.x <= source.width + e && p.y <= source.height + e
         }
+    }
+
+    /// With its sides on the photograph's where they are within a pixel of them (`fits` lets them half a one past): a drag
+    /// that went nowhere is no crop.
+    func snapped(in source: CGSize) -> FrameCrop {
+        guard angle == 0, !hasKeystone else { return self }
+        let r = rect(in: source)
+        let x0 = r.minX < 1 ? 0 : r.minX, x1 = r.maxX > source.width - 1 ? source.width : r.maxX
+        let y0 = r.minY < 1 ? 0 : r.minY, y1 = r.maxY > source.height - 1 ? source.height : r.maxY
+        var c = self
+        c.setRect(CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0), in: source)
+        return c
     }
 
     /// This crop pulled towards the centre and shrunk by the least that makes it fit.
@@ -229,44 +221,61 @@ struct FrameCrop: Codable, Equatable, Sendable {
         return at(lo)
     }
 
-    /// Draws `image` (the uncropped photograph at any size) through this crop.
+    /// `image` (the uncropped photograph at any size) through this crop, at its own depth.
     func render(_ image: CGImage, space: CGColorSpace) -> CGImage? {
-        if hasKeystone {
-            var flat = self; flat.turns = nil; flat.mirrored = nil
-            guard let cut = flat.sampled(image, space: space) else { return nil }
-            guard isOriented, let ctx = CGContext(data: nil, width: cut.width, height: cut.height, bitsPerComponent: 8,
-                                                  bytesPerRow: cut.width * 4, space: space,
-                                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
-                  let data = ctx.data?.assumingMemoryBound(to: UInt32.self) else { return cut }
-            ctx.draw(cut, in: CGRect(x: 0, y: 0, width: cut.width, height: cut.height))
-            let t = quarterTurns, (ow, oh) = t % 2 == 0 ? (cut.width, cut.height) : (cut.height, cut.width)
-            guard let turned = CGContext(data: nil, width: ow, height: oh, bitsPerComponent: 8, bytesPerRow: ow * 4,
-                                         space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
-                  let to = turned.data?.assumingMemoryBound(to: UInt32.self) else { return nil }
-            Self.orient(data, width: cut.width, height: cut.height, channels: 1, turns: t, mirrored: mirrored == true, into: to)
-            return turned.makeImage()
+        let cut = applied(to: CIImage(cgImage: image))
+        return CIContext(options: [.cacheIntermediates: false])
+            .createCGImage(cut, from: cut.extent, format: image.bitsPerComponent > 8 ? .RGBA16 : .RGBA8, colorSpace: space, deferred: false)
+    }
+
+    /// The same as Core Image draws it: `DecodedFrame.applying`'s size and place, its lower left corner at zero, `image`'s too.
+    func applied(to image: CIImage) -> CIImage {
+        let size = image.extent.size, out = outputSize(source: size), r = rect(in: size)
+        if angle == 0, !hasKeystone {                               // whole pixels, moved
+            let x = min(max(r.minX.rounded(), 0), size.width - 1), y = min(max(r.minY.rounded(), 0), size.height - 1)
+            let w = min(CGFloat(out.width), size.width - x), h = min(CGFloat(out.height), size.height - y)
+            let turn: CGImagePropertyOrientation = [.up, .right, .down, .left][quarterTurns]
+            return image.cropped(to: CGRect(x: x, y: size.height - y - h, width: w, height: h))
+                .oriented(mirrored == true ? .upMirrored : .up).oriented(turn).atZero
         }
-        let source = CGSize(width: image.width, height: image.height)
-        let out = outputSize(source: source), r = rect(in: source)
-        guard let ctx = CGContext(data: nil, width: out.width, height: out.height, bitsPerComponent: 8,
-                                  bytesPerRow: out.width * 4, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-        ctx.interpolationQuality = .high
-        // Work with y down, as the model does; the image is flipped back last.
-        ctx.translateBy(x: 0, y: CGFloat(out.height)); ctx.scaleBy(x: 1, y: -1)
-        ctx.translateBy(x: -r.minX, y: -r.minY)
-        ctx.translateBy(x: source.width / 2, y: source.height / 2)
-        ctx.rotate(by: angle * .pi / 180)
-        ctx.translateBy(x: -source.width / 2, y: -source.height / 2)
-        ctx.translateBy(x: 0, y: source.height); ctx.scaleBy(x: 1, y: -1)
-        ctx.draw(image, in: CGRect(origin: .zero, size: source))
-        guard isOriented, let data = ctx.data?.assumingMemoryBound(to: UInt32.self) else { return ctx.makeImage() }
-        let t = quarterTurns, (ow, oh) = t % 2 == 0 ? (out.width, out.height) : (out.height, out.width)
-        guard let turned = CGContext(data: nil, width: ow, height: oh, bitsPerComponent: 8, bytesPerRow: ow * 4,
-                                     space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
-              let to = turned.data?.assumingMemoryBound(to: UInt32.self) else { return nil }
-        Self.orient(data, width: out.width, height: out.height, channels: 1, turns: t, mirrored: mirrored == true, into: to)
-        return turned.makeImage()
+        let turned = shownSize(source: size), shown = CGSize(width: turned.width, height: turned.height)
+        var whole = self                                            // its size in whole pixels, not stretched to them
+        whole.setRect(CGRect(x: r.minX, y: r.minY, width: CGFloat(out.width), height: CGFloat(out.height)), in: size)
+        let toShown = MaskMatrix(corners: [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 1, y: 1), CGPoint(x: 0, y: 1)]
+            .map { whole.sourcePoint(shown: $0, source: size) }).inverted
+        // The photograph's edge pixels go on a little past it: a crop up to the edge blends with them, not with nothing.
+        let from = image.extent.insetBy(dx: -2, dy: -2)
+        func corner(_ x: CGFloat, _ y: CGFloat) -> CIVector {
+            let n = toShown.apply(CGPoint(x: x / size.width, y: 1 - y / size.height))
+            return CIVector(x: n.x * shown.width, y: (1 - n.y) * shown.height)
+        }
+        return image.clampedToExtent().cropped(to: from).applyingFilter("CIPerspectiveTransform", parameters: [
+            "inputTopLeft": corner(from.minX, from.maxY), "inputTopRight": corner(from.maxX, from.maxY),
+            "inputBottomLeft": corner(from.minX, from.minY), "inputBottomRight": corner(from.maxX, from.minY),
+        ]).cropped(to: CGRect(origin: .zero, size: shown))
+    }
+}
+
+extension CGImage {
+    /// The same rows without the alpha of ones Core Image gives its pictures: a quarter of a TIFF or a PNG for nothing.
+    var opaque: CGImage {
+        guard alphaInfo == .premultipliedLast, let provider = dataProvider, let colorSpace else { return self }
+        let info = CGBitmapInfo(rawValue: bitmapInfo.rawValue & ~CGBitmapInfo.alphaInfoMask.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue)
+        return CGImage(width: width, height: height, bitsPerComponent: bitsPerComponent, bitsPerPixel: bitsPerPixel, bytesPerRow: bytesPerRow,
+                       space: colorSpace, bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: true, intent: renderingIntent) ?? self
+    }
+}
+
+extension CIImage {
+    /// With its lower left corner at zero.
+    var atZero: CIImage { transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY)) }
+
+    /// No longer than `long`, a whole number of pixels, its lower left corner at zero. The edge's pixels go on past it: the
+    /// last row of a size that is not whole (1438.6) was partly nothing, a dark line down the picture's side.
+    func noLonger(than long: Int) -> CIImage {
+        let edge = max(extent.width, extent.height), k = min(1, CGFloat(long) / max(edge, 1))
+        let size = CGRect(x: 0, y: 0, width: max(1, (extent.width * k).rounded()), height: max(1, (extent.height * k).rounded()))
+        return atZero.clampedToExtent().transformed(by: CGAffineTransform(scaleX: k, y: k)).cropped(to: size)
     }
 }
 

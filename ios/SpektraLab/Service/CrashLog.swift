@@ -1,4 +1,4 @@
-//  CrashLog.swift — a note of why the last run died, shown at the next launch.
+//  CrashLog.swift — a note of why the app last died, part of the text ⋯ › 诊断 copies.
 //
 //  A crash runs no Swift code after it, so the note is left by handlers installed at launch: one for Objective-C
 //  exceptions, one for each fatal signal. The signal handler only calls open / write / close (async-signal-safe)
@@ -9,9 +9,6 @@ import Foundation
 enum CrashLog {
     private static let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("last-crash.txt")
-    /// Where builds before 2026-12-10 left the note.
-    private static let legacyKey = "lastCrash"
-
     /// Call once, first thing at launch.
     static func install() {
         crashNotePath = strdup(file.path)
@@ -23,14 +20,11 @@ enum CrashLog {
         NSSetUncaughtExceptionHandler(crashExceptionHandler)
     }
 
-    /// The note the previous run left, once.
-    static func take() -> String? {
-        defer {
-            try? FileManager.default.removeItem(at: file)
-            UserDefaults.standard.removeObject(forKey: legacyKey)
-        }
-        if let text = try? String(contentsOf: file, encoding: .utf8), !text.isEmpty { return text }
-        return UserDefaults.standard.string(forKey: legacyKey)
+    /// The newest note and when it was left. It stays until another crash replaces it.
+    static var last: String? {
+        guard let text = try? String(contentsOf: file, encoding: .utf8), !text.isEmpty else { return nil }
+        let day = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        return [day?.formatted(.iso8601), text].compactMap(\.self).joined(separator: " · ")
     }
 
     /// Ordinary code (an exception handler, not a signal handler).

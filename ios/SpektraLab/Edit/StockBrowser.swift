@@ -29,7 +29,7 @@ struct NoFilmTile: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.system(.caption, weight: .semibold))
                     Text(detail).font(.system(.caption2, weight: .medium))
-                        .foregroundStyle(on ? Color.labRed : .secondary)
+                        .foregroundStyle(on ? Color.labRed : Color.labDim)
                 }
                 Spacer(minLength: 0)
             }
@@ -82,7 +82,7 @@ struct StockBrowser: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(saved.name).font(.system(.caption, weight: .semibold)).lineLimit(2)
                     Text(model.filmName(for: saved.recipe.filmID)).font(.system(.caption2, weight: .medium))
-                        .foregroundStyle(on ? Color.labRed : .secondary)
+                        .foregroundStyle(on ? Color.labRed : Color.labDim)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -98,6 +98,7 @@ struct StockBrowser: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
         .contextMenu {
             Button { newName = saved.name; renaming = saved } label: { Label(String(localized: "重命名"), systemImage: "pencil") }
             Button(role: .destructive) { model.deleteRecipe(saved.id) } label: { Label(String(localized: "删除配方"), systemImage: "trash") }
@@ -122,7 +123,7 @@ struct StockBrowser: View {
                     if !papers && !model.savedRecipes.isEmpty {
                         Text(String(localized: "我的配方 · \(model.savedRecipes.count)"))
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.labDim)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 6)
                             .layoutValue(key: FullRow.self, value: true)
@@ -131,12 +132,12 @@ struct StockBrowser: View {
                     ForEach(sections, id: \.0) { title, stocks in
                             Text("\(title) · \(stocks.count)")
                                 .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.labDim)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 6)
                                 .layoutValue(key: FullRow.self, value: true)
                             ForEach(stocks) { stock in
-                                let selected = stock.id == (current ?? (papers ? model.printStock
+                                let selected = stock.id == (current ?? (papers ? (model.isPrinted(model.recipe) ? model.printStock : "")
                                     : model.recipe.noFilm == true ? "" : model.filmStock))
                                 let usable = !papers || model.canPrint(on: stock.id)
                                 StockTile(stock: stock, selected: selected,
@@ -156,7 +157,7 @@ struct StockBrowser: View {
                                     if !papers {
                                         let fav = model.favoriteFilms.contains(stock.id)
                                         Button { model.toggleFavoriteFilm(stock.id) } label: {
-                                            Label(fav ? String(localized: "取消收藏") : String(localized: "收藏"), systemImage: fav ? "star.slash" : "star")
+                                            Label(fav ? String(localized: "取消收藏") : String(localized: "加入收藏"), systemImage: fav ? "star.slash" : "star")
                                         }
                                     }
                                 }

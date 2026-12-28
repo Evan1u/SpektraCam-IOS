@@ -23,6 +23,8 @@ final class EditorSessionStore {
     // `renderedTexture` is not redrawn on every slider tick or every render.
     /// The shown picture's pixel size; nil while there is none.
     private(set) var pictureSize: CGSize?
+    /// The last film render's size over the frame it was made from, per axis: 1, or more with the film edge's rebate.
+    var printScale: CGSize?
     /// `recipe.noFilm == true`.
     private(set) var noFilm = false
     /// The recipe has 局部 layers.
@@ -79,6 +81,8 @@ final class EditorSessionStore {
     var showingOriginal = false
 
     var originalTexture: MTLTexture?
+    /// It is being decoded.
+    @ObservationIgnored var makingOriginal = false
 
     /// What the canvas goes back to when the compare button is released.
     var printTexture: MTLTexture?
@@ -91,14 +95,21 @@ final class EditorSessionStore {
 
     var layer2Running = false
 
-    /// The date back's date and data line: the photograph's, not the look's.
-    var dateStampDate = Date()
-
-    var shootingDataText = "1/125  F2.8  ISO 400  50mm"
+    /// The open photograph's own date and data line, for the date back.
+    var stamp = PhotoStamp()
 
     /// Non-nil while the wall is showing and a photograph should be open in
     /// the editor. `ContentView` switches the whole screen on this.
     var editingPhotoID: UUID?
+
+    /// The photograph being opened: its session is made, with its own metering, frame number and gate, before the editor
+    /// switches to it.
+    @ObservationIgnored var openingPhotoID: UUID?
+
+    /// The photograph the editor was last closed on: the wall comes back with it in sight.
+    @ObservationIgnored var closedPhotoID: UUID?
+    /// Where in the window the editor has room for the picture; nil while it is not there.
+    @ObservationIgnored var room: CGRect?
 
     /// The 局部 layer the panel and the handles work on.
     var selectedLocal: UUID?
@@ -114,21 +125,28 @@ final class EditorSessionStore {
 
     var editingBaseCrop = FrameCrop()
 
-    /// Open a wall photo in the editor. The wall stays on screen with a small
-    /// progress label until the engine has the first preview, so the editor
-    /// never appears as an empty "add a photo" screen.
-    /// A photo opening in the editor, with its kept develop shown at once while the engine loads it (the owner:
-    /// the editor should open at once once a photo is developed). nil when none is opening or none is kept.
-    var openingPreview: UIImage?
-    /// Thumbnail / large develops in flight on the engine's one session (`renderThumbnail`). Opening a photo waits
+    /// Thumbnail / large develops (`renderThumbnail`) and the viewfinder's chart on the engine's one session. Opening a photo waits
     /// for them: one landing between the editor's open and its render left the editor showing that other photo.
     @ObservationIgnored var thumbnailRenders = 0
+    /// The large develops being made (`largeDevelop`), by photo.
+    @ObservationIgnored var largeDevelops: [UUID: Task<UIImage?, Never>] = [:]
 
     /// The eyedropper is out: the next tap on the picture is a grey to balance on.
     var pickingNeutral = false
-    /// 修复 is placing spots: each tap on the picture heals a speck there.
+    /// 修复 is open: one finger on the picture is its own.
     var pickingRepair = false
     var repairNote: String?
+    /// 自动查找 is looking the photograph over.
+    var repairFinding = false
+    /// The repair whose source and handles are shown.
+    var repairPicked: UUID?
+    /// A repair as a finger has it, or on its way into the picture: drawn in place of the look's until its develop is there.
+    var repairHeld: RepairSpot?
+    /// The places the picked one has been taken from (换个来源).
+    @ObservationIgnored var repairTried: [RepairShift] = []
+    @ObservationIgnored var repairLooks = 0
+    /// The open photo's own size, upright, before the crop.
+    @ObservationIgnored var photograph: PixelSize?
 
     /// What the last pick did, or why it could not.
     var neutralNote: String?
@@ -152,4 +170,18 @@ final class EditorSessionStore {
     var histogramBusy = false
 
     var histogramAgain = false
+
+    // The zoom's detail (`ViewModel+Zoom`).
+    /// What the canvas shows.
+    @ObservationIgnored var look: CanvasLook?
+    /// Counts the engine's prints of the open photo (and 无胶片's pictures): a detail is a part of one of them.
+    @ObservationIgnored var develops = 0
+    @ObservationIgnored var detail: ZoomDetail?
+    /// The photo at full size, made once per crop, white balance, repair…
+    @ObservationIgnored var plate: (key: ZoomPlateKey, made: Task<ZoomPlate, Error>)?
+    @ObservationIgnored var detailWait: Task<Void, Never>?
+    @ObservationIgnored var detailRunning = false
+    @ObservationIgnored var detailAgain = false
+    /// A detail is taking its time: said on the picture.
+    var detailing = false
 }

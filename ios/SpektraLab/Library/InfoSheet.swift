@@ -19,12 +19,14 @@ struct InfoSheet: View {
                 if let p = model.library.first(where: { $0.id == id }) {
                     Section(String(localized: "拍摄")) {
                         if reading {
-                            HStack(spacing: 8) { ProgressView().controlSize(.small); Text(String(localized: "正在读取原图…")).foregroundStyle(.secondary) }
+                            HStack(spacing: 8) { ProgressView().controlSize(.small); Text(String(localized: "正在读取原图…")).foregroundStyle(Color.labDim) }
                         } else {
                             row(String(localized: "相机"), capture?.camera)
                             row(String(localized: "镜头"), capture?.lens)
                             row(String(localized: "曝光"), capture?.exposure)
-                            row(String(localized: "拍摄时间"), (capture?.date ?? p.capturedAt)?.formatted(date: .long, time: .shortened))
+                            // Without a record `fillCaptureDates` puts the day it came in: that is 加入时间, not this.
+                            row(String(localized: "拍摄时间"), (capture?.date ?? (p.capturedAt == p.createdAt ? nil : p.capturedAt))?
+                                .formatted(date: .long, time: .shortened))
                         }
                         row(String(localized: "原图尺寸"), "\(p.pixelWidth) × \(p.pixelHeight) · \(String(format: "%.1f", p.megapixels)) MP")
                         row(String(localized: "格式"), formatText(p))
@@ -33,12 +35,13 @@ struct InfoSheet: View {
                         let r = p.recipe
                         row(String(localized: "胶片"), model.filmName(for: r.filmID))
                         if r.noFilm != true {
-                            row(String(localized: "相纸"), model.catalog.isSlide(r.filmStock) ? String(localized: "扫描（反转片）") : model.filmName(for: r.printStock))
+                            row(String(localized: "相纸"), model.paperName(of: r))
                         }
                         row(String(localized: "改过"), changes(p))
                         if p.pair != nil { row(String(localized: "来自"), String(localized: "两张照片做成的双拼")) }
+                        if p.double != nil { row(String(localized: "来自"), String(localized: "两张照片叠成的多重曝光")) }
                     }
-                    Section(String(localized: "位置")) {
+                    Section(String(localized: "存放位置")) {
                         row(String(localized: "原图"), p.assetID != nil ? String(localized: "在“照片”里（Spektra Cam 只存配方和缩略图）")
                                                                      : String(localized: "存在 Spektra Cam 里"))
                         row(String(localized: "文件名"), p.name)
@@ -71,7 +74,7 @@ struct InfoSheet: View {
 
     private func row(_ label: String, _ value: String?) -> some View {
         LabeledContent(label) {
-            Text(value ?? String(localized: "没有记录")).foregroundStyle(value == nil ? .secondary : Color.labCream)
+            Text(value ?? String(localized: "没有记录")).foregroundStyle(value == nil ? Color.labDim : Color.labCream)
                 .multilineTextAlignment(.trailing).textSelection(.enabled)
         }
     }
@@ -82,19 +85,27 @@ struct InfoSheet: View {
         return p.isRAW ? "\(kind) · RAW" : kind
     }
 
-    /// What was changed from a fresh develop, as words.
+    /// What was changed from a fresh develop, by the tools' names. Without a film, only the crop and what follows the print show.
     private func changes(_ p: LibraryPhoto) -> String {
         let r = p.recipe
         var out: [String] = []
         if let c = p.crop, !c.isIdentity { out.append(String(localized: "裁剪")) }
-        if (r.sceneBalance != nil) { out.append(String(localized: "白平衡")) }
-        if (r.sceneCurve != nil) { out.append(String(localized: "解码曲线")) }
-        if (!r.params.isEmpty) || r.exposureMethod != nil { out.append(String(localized: "冲洗参数")) }
-        if r.filmBorderEnabled { out.append(String(localized: "片边")) }
-        if r.dateBackEnabled { out.append(String(localized: "日期")) }
-        if ((r.leakKind ?? "off") != "off") { out.append(String(localized: "漏光")) }
-        if (r.diffusionFamily != nil) { out.append(String(localized: "柔焦镜")) }
-        if (r.lensCharacter != nil) { out.append(String(localized: "镜头特性")) }
+        if r.noFilm != true {
+            if (!(r.repairs ?? []).isEmpty) { out.append(String(localized: "修复")) }
+            if (r.filmFormatMM ?? 36) != 36 { out.append(String(localized: "画幅")) }
+            if (r.lensCharacter != nil) { out.append(String(localized: "镜头风格")) }
+            if (r.diffusionFamily != nil) { out.append(String(localized: "柔光镜")) }
+            if (r.lensFilter != nil) { out.append(String(localized: "滤镜")) }
+            if (r.sceneBalance != nil) { out.append(String(localized: "白平衡")) }
+            if (r.sceneCurve != nil) { out.append(String(localized: "解码曲线")) }
+            let moved = ParamCatalog.all.contains { abs((r.params[$0.key] ?? $0.defaultValue) - $0.defaultValue) > 1e-9 }
+            let meter = p.captured ? PhotoRecipe.shotMeter : "balanced"
+            if moved || (r.exposureMethod ?? "balanced") != meter || r.autoPlacement == true || r.antihalationRemoved == true
+                || r.paperGrade != nil { out.append(String(localized: "冲洗参数")) }
+            if r.filmBorderEnabled { out.append(String(localized: "片边")) }
+            if r.dateBackEnabled { out.append(String(localized: "日期")) }
+            if (r.leakKind ?? "off") != "off" || (r.leakEdge ?? 0) > 0 { out.append(String(localized: "漏光")) }
+        }
         if r.finishActive { out.append(String(localized: "后期")) }
         if (!(r.localAdjustments ?? []).isEmpty) { out.append(String(localized: "局部调整")) }
         if (!(r.watermarks ?? []).isEmpty) { out.append(String(localized: "水印")) }

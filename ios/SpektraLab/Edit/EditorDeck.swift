@@ -47,7 +47,7 @@ extension EditTool {
 
     /// Under 无胶片 the picture is the original as the system renders it: nothing of the lens, exposure, film or
     /// paper reaches it — only the crop, the film picker (to choose one) and the finish (bar HDR, which needs a film).
-    static let noFilmTools: Set<String> = ["crop", "film", "light", "colour", "hsl", "curve", "balance", "local", "mixer", "watermark"]
+    static let noFilmTools: Set<String> = ["crop", "film", "light", "colour", "hsl", "curve", "balance", "local", "mixer", "presets", "lut", "watermark"]
 
     @MainActor static func tools(in stage: EditStage, noFilm: Bool) -> [EditTool] {
         tools(in: stage).filter { !noFilm || noFilmTools.contains($0.id) }
@@ -57,6 +57,9 @@ extension EditTool {
     @MainActor static func sliders(_ keys: [FilmParam], _ m: ViewModel) -> some View {
         ForEach(keys.compactMap { ParamCatalog.control(for: $0.key) }) { c in ParamRow(model: m, control: c) }
     }
+
+    /// 印放's controls.
+    static let enlarger: [FilmParam] = [.printBrightness, .yFilterShift, .mFilterShift, .preflash, .glareAmount]
 
     @MainActor static func paramsMoved(_ keys: [FilmParam], _ m: ViewModel) -> Bool {
         keys.contains { k in
@@ -74,10 +77,6 @@ extension EditTool {
 
     @MainActor static let all: [EditTool] = [
         // 取景
-        EditTool(id: "repair", title: String(localized: "修复"), stage: .frame,
-                 modified: { $0.recipe.repairs != nil },
-                 reset: { m in m.edit { $0.repairs = nil }; m.repairNote = nil; m.pickingRepair = false },
-                 panel: { m, _ in AnyView(RepairPanel(model: m)) }),
         EditTool(id: "crop", title: String(localized: "裁剪"), stage: .frame,
                  modified: { !$0.crop.isIdentity },
                  reset: { $0.setCrop(FrameCrop()) },
@@ -91,8 +90,13 @@ extension EditTool {
                      .buttonStyle(.plain)
                      .foregroundStyle(Color.labCream)
                      Note(m.crop.isIdentity ? String(localized: "完整画面。")
-                          : String(format: String(localized: "已裁剪 · 拉直 %.1f°"), m.crop.angle) + (m.crop.isOriented ? String(localized: " · 已旋转") : ""))
+                          : String(format: String(localized: "已裁剪 · 拉直 %.1f°"), m.crop.shownAngle) + (m.crop.isOriented ? String(localized: " · 已旋转") : ""))
                  }) }),
+        // Not first: a stage opens on its first tool, and with this one open a tap on the picture is a repair.
+        EditTool(id: "repair", title: String(localized: "修复"), stage: .frame,
+                 modified: { $0.recipe.repairs != nil },
+                 reset: { $0.removeRepairs() },
+                 panel: { m, _ in AnyView(RepairPanel(model: m)) }),
         EditTool(id: "format", title: String(localized: "画幅"), stage: .frame,
                  modified: { $0.filmFormatMM != 36 },
                  reset: { $0.setFilmFormat(36) },
@@ -164,6 +168,7 @@ extension EditTool {
                          Label(m.pickingNeutral ? String(localized: "点画面里应该是灰色或白色的地方…") : String(localized: "吸管：点一块灰色或白色"),
                                systemImage: "eyedropper")
                              .font(.subheadline.weight(.semibold))
+                             .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 12)
                              .frame(maxWidth: .infinity, minHeight: 44)
                              .background(m.pickingNeutral ? Color.labRed.opacity(0.35) : Color.white.opacity(0.08), in: Capsule())
                      }
@@ -233,9 +238,9 @@ extension EditTool {
                                isOn: Binding(get: { m.antihalationRemoved }, set: { m.setAntihalationRemoved($0) }))
                  }) }),
         EditTool(id: "grain", title: String(localized: "颗粒"), stage: .film,
-                 modified: { paramsMoved([.grainAmount], $0) },
-                 reset: { resetParams([.grainAmount], $0) },
-                 panel: { m, _ in AnyView(ToolScroll { sliders([.grainAmount], m) }) }),
+                 modified: { paramsMoved([.grainAmount, .grainSoftness], $0) },
+                 reset: { resetParams([.grainAmount, .grainSoftness], $0) },
+                 panel: { m, _ in AnyView(ToolScroll { sliders([.grainAmount, .grainSoftness], m) }) }),
         EditTool(id: "couplers", title: String(localized: "成色剂"), stage: .film,
                  modified: { paramsMoved([.couplersAmount], $0) },
                  reset: { resetParams([.couplersAmount], $0) },
@@ -261,7 +266,8 @@ extension EditTool {
                  panel: { m, _ in AnyView(FilmEffectsSheet(model: m, part: .border)) }),
         EditTool(id: "date", title: String(localized: "日期"), stage: .film,
                  modified: { $0.dateBackEnabled },
-                 reset: { $0.setDateBackEnabled(false) },
+                 reset: { $0.edit { $0.dateBackEnabled = false; $0.dateStamp = nil; $0.shootingData = nil
+                     $0.dateOrder = nil; $0.dateSize = nil; $0.dateLight = nil } },
                  panel: { m, _ in AnyView(FilmEffectsSheet(model: m, part: .date)) }),
 
         // 相纸
@@ -270,13 +276,28 @@ extension EditTool {
                  reset: { $0.setPaperGrade(PaperGrade.standard) },
                  panel: { m, ctx in AnyView(StockPanel(model: m, papers: true, browse: { ctx.browseStocks(true) })) }),
         EditTool(id: "enlarger", title: String(localized: "印放"), stage: .paper,
-                 modified: { paramsMoved([.printBrightness, .yFilterShift, .mFilterShift, .preflash], $0) },
-                 reset: { resetParams([.printBrightness, .yFilterShift, .mFilterShift, .preflash], $0) },
-                 panel: { m, _ in AnyView(ToolScroll { sliders([.printBrightness, .yFilterShift, .mFilterShift, .preflash], m) }) }),
+                 modified: { paramsMoved(enlarger, $0) },
+                 reset: { resetParams(enlarger, $0) },
+                 panel: { m, _ in AnyView(ToolScroll {
+                     // Measured in the engine: a scan takes none of these, an intermediate no paper's (预闪, 眩光).
+                     if m.catalog.isSlide(m.filmStock) {
+                         Note(String(localized: "反转片直接扫描，不印在相纸上，所以没有印放可调。换一卷负片后可以调。"))
+                     } else if m.isScanned {
+                         Note(String(localized: "现在看的是扫描的底片，没有印放。选一张相纸，或者关掉「输出」里的「扫描底片」，就可以调。"))
+                     } else {
+                         sliders(m.recipe.isOn(.digitalIntermediate) ? [.printBrightness, .yFilterShift, .mFilterShift] : enlarger, m)
+                     }
+                 }) }),
         EditTool(id: "output", title: String(localized: "输出"), stage: .paper,
                  modified: { paramsMoved([.scanFilm, .digitalIntermediate], $0) },
                  reset: { resetParams([.scanFilm, .digitalIntermediate], $0) },
-                 panel: { m, _ in AnyView(ToolScroll { sliders([.scanFilm, .digitalIntermediate], m) }) }),
+                 panel: { m, _ in AnyView(ToolScroll {
+                     if m.catalog.isSlide(m.filmStock) {
+                         Note(String(localized: "反转片本身就是成像，总是直接扫描，没有别的输出方式。"))
+                     } else {
+                         sliders([.scanFilm, .digitalIntermediate], m)
+                     }
+                 }) }),
 
         // 后期
         EditTool(id: "light", title: String(localized: "光线"), stage: .finish,
@@ -427,12 +448,13 @@ struct EditorDeck: View {
                 ModifiedDot(model: model, tools: [t], size: 4)
             }
             .font(.system(.caption, weight: on ? .semibold : .medium))
-            .foregroundStyle(on ? Color.labCream : Color.secondary)
+            .foregroundStyle(on ? Color.labCream : Color.labDim)
             .padding(.horizontal, 11)
             .frame(height: 30)
             .background(on ? Color.white.opacity(0.1) : Color.clear, in: Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// The sidebar's tools: all in view, wrapped, the reset button at the end of the header line.
@@ -453,11 +475,15 @@ struct EditorDeck: View {
 
     private var toolRow: some View {
         HStack(spacing: 4) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(tools) { chip($0) }
+            ScrollViewReader { row in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(tools) { chip($0) }
+                    }
+                    .padding(.horizontal, 10)
                 }
-                .padding(.horizontal, 10)
+                // Coming back to a stage, its tool may lie off the row's end.
+                .onChange(of: tool?.id ?? "", initial: true) { _, id in withAnimation(.snappy) { row.scrollTo(id, anchor: .center) } }
             }
             if let tool, let reset = tool.reset {
                 ResetToolButton(model: model, tool: tool, reset: reset)
@@ -481,12 +507,13 @@ struct EditorDeck: View {
                             }
                         Text(tr(s.rawValue)).font(.system(.caption2, weight: on ? .semibold : .medium))
                     }
-                    .foregroundStyle(on ? Color.labCream : Color.secondary.opacity(0.6))
+                    .foregroundStyle(on ? Color.labCream : Color.labDim)
                     .frame(maxWidth: .infinity, minHeight: 46)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(tr(s.rawValue))
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(.horizontal, 6)

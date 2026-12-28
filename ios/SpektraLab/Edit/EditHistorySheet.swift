@@ -26,7 +26,7 @@ struct EditHistorySheet: View {
                     }
                 }
             }
-            .overlay { if steps.isEmpty { Text(String(localized: "还没有历史")).foregroundStyle(.secondary) } }
+            .overlay { if steps.isEmpty { Text(String(localized: "还没有历史")).foregroundStyle(Color.labDim) } }
             .scrollContentBackground(.hidden)
             .background(Color.labInk.ignoresSafeArea())
             .navigationTitle(String(localized: "编辑历史"))

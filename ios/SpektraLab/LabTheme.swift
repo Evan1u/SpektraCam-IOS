@@ -13,6 +13,8 @@ extension Color {
     static var labPanel: Color { .black }   // black since 2026-12-07 (the owner), was graphite
     /// Paper white.
     static var labCream: Color { Color(red: 0.965, green: 0.945, blue: 0.905) }
+    /// Second-rank words, 5.8:1 on the panels. The system's `.secondary` comes out at 3:1 on glass: only for what is off.
+    static var labDim: Color { labCream.opacity(0.6) }
     /// The accent: a safelight through an amber filter. Named `labRed` from the old palette (every screen uses it).
     static var labRed: Color { Color(red: 0.937, green: 0.604, blue: 0.188) }
 }
@@ -28,6 +30,11 @@ extension View {
         modifier(LabGlassSurface(active: active, interactive: true, shape: shape))
     }
 
+    /// Words over a photo: the glass on a dark ground, so they read on a white sky too.
+    nonisolated func labGlassNote<S: Shape>(in shape: S) -> some View {
+        background(Color.labInk.opacity(0.72), in: shape).labGlass(in: shape)
+    }
+
     /// A tinted glass surface. Used for the one primary action on a screen
     /// (add photos, paste a recipe), so the rest of the chrome stays neutral.
     @ViewBuilder
@@ -35,7 +42,7 @@ extension View {
         if #available(iOS 26.0, *) {
             glassEffect(.regular.tint(tint).interactive(), in: shape)
         } else {
-            background(tint.opacity(0.42), in: shape)
+            background(tint, in: shape)
                 .background(.ultraThinMaterial, in: shape)
                 .overlay(shape.stroke(Color.white.opacity(0.12), lineWidth: 1))
         }
@@ -117,11 +124,9 @@ enum LabLayout {
     /// them under the picture, which leaves the picture more room there.
     static func toolsBeside(_ size: CGSize) -> Bool { isWide(size.width) && size.width >= size.height }
     /// The wall's tiles a row: the chosen count on a phone, scaled by how many 440 pt phone widths fit on a wide
-    /// window (so a tile stays about the size it is on a phone), at most 14.
+    /// window (so a tile stays about the size it is on a phone).
     static func tilesPerRow(_ chosen: Int, width: CGFloat) -> Int {
-        let n = min(max(chosen, 1), 14)
-        guard isWide(width) else { return n }
-        return min(14, max(n, Int((CGFloat(n) * width / 440).rounded())))
+        isWide(width) ? max(chosen, Int((CGFloat(chosen) * width / 440).rounded())) : chosen
     }
 }
 
@@ -180,4 +185,38 @@ extension View {
                                 @ViewBuilder panel: @escaping () -> P) -> some View {
         modifier(AnchoredPanel(isPresented: isPresented, anchored: anchored, arrowEdge: arrowEdge, panel: panel))
     }
+}
+
+/// Photos deleted from far down a page: with everything that was on screen gone at once, SwiftUI leaves the page where it stood,
+/// past its own end, and its lazy grid draws nothing until the next touch (scrolling it back from code does not wake the grid).
+/// Such a page, at rest and past its end, is made anew at its end, or at its top when less than two screens are left.
+private struct StaysInContent: ViewModifier {
+    @State private var position = ScrollPosition()
+    @State private var end = End(past: false, short: false)
+    @State private var resting = true
+    @State private var round = 0
+
+    private struct End: Equatable { var past: Bool, short: Bool }
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onScrollPhaseChange { _, new in resting = new == .idle }
+            .onScrollGeometryChange(for: End.self) { g in
+                let last = max(g.contentSize.height + g.contentInsets.bottom - g.containerSize.height, -g.contentInsets.top)
+                return End(past: g.contentOffset.y > last + 1, short: g.contentSize.height < g.containerSize.height * 2)
+            } action: { _, new in end = new }
+            .id(round)
+            .task(id: resting && end.past) {
+                guard resting, end.past else { return }
+                try? await Task.sleep(for: .milliseconds(80))      // it comes back by itself when a photo on screen is left
+                guard !Task.isCancelled else { return }
+                position = ScrollPosition(edge: end.short ? .top : .bottom)
+                round += 1
+            }
+    }
+}
+
+extension ScrollView {
+    func staysInContent() -> some View { modifier(StaysInContent()) }
 }

@@ -2,8 +2,8 @@
 //  and the picture drawn. Replaces upstream's `LightTableFrames` / `LightTableSizing` / `LightTableFullRead`,
 //  which read the Mac library's own frame type; the rest of `LightTable/` is upstream's, trimmed.
 //
-//  The picture is the photo's developed thumbnail on disk (`<id>-thumb.jpg`, ≤ 900 px), the same one the
-//  wall shows. shortcut: 900 px goes soft past ~6× zoom on a 36 mm frame; keep a larger develop if that matters.
+//  The picture is the photo's developed thumbnail on disk (`<id>-thumb.jpg`, ≤ 900 px), the same one the wall
+//  shows, until its large develop (`LargeDevelops`) is made.
 
 import CoreGraphics
 import Foundation
@@ -16,8 +16,8 @@ struct LibraryFrame: Equatable, Sendable {
     /// Its size on the table, mm, as its picture lies unturned.
     var sizeMM: CGSize
     var thumbnail: URL
-    /// A 2048 px develop kept for the table and the slide show (`<id>-large.jpg`), made when a film is shown larger
-    /// than its thumbnail; stale (and remade) once the thumbnail is newer, i.e. the look changed.
+    /// The large develop kept for the table, 查看 and the slide show (`<id>-large.jpg`); stale (and remade) once the
+    /// thumbnail is newer, i.e. the look changed.
     var large: URL
     /// Changes when the thumbnail is written again, so the texture is read again.
     var stamp: Date
@@ -26,14 +26,15 @@ struct LibraryFrame: Equatable, Sendable {
 
 /// Where a film's picture is read from. `key` names the picture exactly.
 enum LightTableSource: Equatable, Sendable {
-    case picture(URL)
+    /// The file, and when it was written: a thumbnail made again under the same name is another picture.
+    case picture(URL, Date)
     /// Upstream's full-size render; never made here.
     case full(LightTableFullRef)
     case none
 
     var key: String {
         switch self {
-        case .picture(let u): "p|\(u.path)"
+        case .picture(let u, let made): "p|\(u.path)|\(made.timeIntervalSince1970)"
         case .full(let r): "F|\(r.key)"
         case .none: "-"
         }
@@ -42,7 +43,7 @@ enum LightTableSource: Equatable, Sendable {
 
 struct LightTableFullRef: Equatable, Sendable { var key: String }
 
-/// This app's "full render": the 2048 px develop on disk. The ref's key is "path|stamp", so a new develop is a new key.
+/// This app's "full render": the large develop on disk. The ref's key is "path|stamp", so a new develop is a new key.
 enum LightTableFullRead {
     static func image(_ ref: LightTableFullRef, edge: Int) -> CGImage? {
         let path = String(ref.key.split(separator: "|", maxSplits: 1).first ?? "")
@@ -74,7 +75,7 @@ enum LightTableFrames {
     static func size(of frame: LibraryFrame, bodySeed: Int) -> CGSize { frame.sizeMM }
 
     static func source(of frame: LibraryFrame, bodySeed: Int) -> LightTableSource {
-        FileManager.default.fileExists(atPath: frame.thumbnail.path) ? .picture(frame.thumbnail) : .none
+        FileManager.default.fileExists(atPath: frame.thumbnail.path) ? .picture(frame.thumbnail, frame.stamp) : .none
     }
 
     /// The thumbnail's edge — or none once the large develop is made, so the table reads that (at any size, the
@@ -94,7 +95,8 @@ enum LightTableFrames {
         if print { return aspect >= 1 ? CGSize(width: 127, height: 127 / aspect) : CGSize(width: 127 * aspect, height: 127) }
         let r = photo.recipe
         if r.filmBorderEnabled {
-            let gate = FilmGateCatalog.resolve(selection: r.overscanFormat, imageAspect: photo.sourceAspect)
+            let cut = (photo.crop ?? FrameCrop()).shownSize(source: CGSize(width: max(photo.sourceAspect, 0.01) * 4000, height: 4000))
+            let gate = FilmGateCatalog.resolve(selection: r.overscanFormat, imageAspect: CGFloat(cut.width) / CGFloat(cut.height), pair: photo.pair != nil)
             let across = gate.filmWidthMM          // 35 mm, 61 for 120, ~8 for Super 8, ~65 for 65 mm
             return aspect >= 1 ? CGSize(width: across * aspect, height: across) : CGSize(width: across, height: across / aspect)
         }

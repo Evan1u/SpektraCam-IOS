@@ -11,11 +11,7 @@ extension ViewModel {
         favoriteFilms = UserDefaults.standard.stringArray(forKey: Self.favoriteFilmsKey) ?? []
         if let data = try? Data(contentsOf: recipesURL) {
             if let list = try? JSONDecoder().decode([SavedRecipe].self, from: data) { savedRecipes = list }
-            else {
-                // Kept aside, as library.json is: the next save would write a shorter list over it.
-                try? FileManager.default.copyItem(at: recipesURL, to: recipesURL.deletingLastPathComponent()
-                    .appendingPathComponent("recipes-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
-            }
+            else { recipesURL.keepAside() }
         }
         seedBuiltInCombinations()
         _ = lutShelf            // hands the LUT list to the Layer 2 pass before anything is drawn
@@ -40,17 +36,13 @@ extension ViewModel {
         storeSavedRecipes()
     }
 
-    private func storeSavedRecipes() {
-        if let data = try? JSONEncoder().encode(savedRecipes) { try? data.write(to: recipesURL, options: .atomic) }
-    }
+    func storeSavedRecipes() { store(savedRecipes, at: recipesURL) }
 
     /// Keep the look on the canvas under a name.
     @discardableResult
     func saveCurrentRecipe(named name: String) -> SavedRecipe {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        var look = currentRecipe
-        look.repairs = nil                 // the photo's own specks, not part of the look
-        let saved = SavedRecipe(name: trimmed.isEmpty ? currentLookName : trimmed, recipe: look)
+        let saved = SavedRecipe(name: trimmed.isEmpty ? currentLookName : trimmed, recipe: currentRecipe.look)
         savedRecipes.insert(saved, at: 0)
         storeSavedRecipes()
         libraryMessage = String(localized: "已存为配方「\(saved.name)」")
@@ -66,6 +58,13 @@ extension ViewModel {
         savedRecipes.insert(saved, at: 0)
         storeSavedRecipes()
         return saved
+    }
+
+    /// Only a film on a paper: the camera's ★ makes the same one again, so taking it off loses nothing.
+    func isPlainCombination(_ saved: SavedRecipe) -> Bool {
+        guard var look = rollRecipe(saved.recipe.filmStock, paper: saved.recipe.printStock) else { return false }
+        look.exposureMethod = saved.recipe.exposureMethod      // none is the camera's own (`rollRecipe`)
+        return look == saved.recipe
     }
 
     func renameRecipe(_ id: UUID, to name: String) {
@@ -113,7 +112,7 @@ extension ViewModel {
         // A camera shot meters 保高光 (the owner, 2026-11-17, as the official app's shots look: the sky held); imports
         // keep the Mac's 均衡. 相机 and 均衡 stay choices in 曝光.
         look.exposureMethod = PhotoRecipe.shotMeter
-        look.filmStock = films.contains { $0.id == roll } ? roll : StockCatalog.defaultFilm
+        look.filmStock = catalog.stock(roll) != nil ? roll : StockCatalog.defaultFilm
         look.printStock = chosen.flatMap { catalog.canPrint(film: look.filmStock, on: $0) ? $0 : nil }
             ?? paper(for: look.filmStock)     // as the editor picks it for this film
         return look
@@ -130,6 +129,6 @@ extension ViewModel {
 
     /// Put a saved look on the photo in the editor (undoable; the crop stays the photo's).
     func applySavedRecipe(_ saved: SavedRecipe) {
-        edit { r in let spots = r.repairs; r = saved.recipe; r.repairs = spots }
+        edit { $0 = saved.recipe.keepingOwn(of: $0) }
     }
 }

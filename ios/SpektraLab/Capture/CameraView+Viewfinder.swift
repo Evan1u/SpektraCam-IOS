@@ -44,6 +44,8 @@ extension CameraView {
             dialFrom = start
             handZoom(start * Double(scale))
         }, blocked: Array(finderControls.values), fit: videoMode)
+        // Another lens: its focus is its own (`CameraController.swap`), no box or 锁定 from the last one.
+        .onChange(of: "\(front)|\(lens ?? "")") { _, _ in aeLocked = false; focusPoint = nil }
         .scaleEffect(finderZoom)      // only the picture: the level, grid and focus box keep their size
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewfinderSize = $0 }
         // As Camera: the box dims after a moment, and goes a while later unless a drag holds it or AE/AF is locked
@@ -84,8 +86,8 @@ extension CameraView {
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.4)) { previewNoteShown = false }
         }
-        .overlay { if showGrid { GridLines() } }
-        .overlay { if showLevel { LevelOverlay(level: level) } }
+        .overlay { if showGrid, problem == nil { GridLines() } }
+        .overlay { if showLevel, problem == nil { LevelOverlay(level: level) } }
         .overlay {
             if let focusPoint {
                 // The focus box with Camera's sun beside it: the exposure the drag sets.
@@ -139,11 +141,26 @@ extension CameraView {
         .clipped()
         .overlay {
             if let problem {
-                Text(problem)
-                    .font(.callout)
-                    .foregroundStyle(Color.labCream)
-                    .multilineTextAlignment(.center)
-                    .padding(24)
+                VStack(spacing: 16) {
+                    Text(problem)
+                        .font(.callout)
+                        .foregroundStyle(Color.labCream)
+                        .multilineTextAlignment(.center)
+                    if AVCaptureDevice.authorizationStatus(for: .video) == .denied {
+                        Button(String(localized: "打开设置")) {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }
+                        .font(.system(.subheadline, weight: .semibold))
+                        .foregroundStyle(Color.labRed)
+                        .frame(minWidth: 120, minHeight: 44)
+                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .finderClear("problem", $finderControls)
+                    }
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.labInk.opacity(0.72))      // over the frozen last frame
             }
         }
     }
@@ -215,7 +232,7 @@ extension CameraView {
                 .foregroundStyle(Color.labCream)
                 .lineLimit(1).minimumScaleFactor(0.8)
                 .padding(.horizontal, 12).frame(height: 30)
-                .labGlass(in: Capsule())
+                .labGlassNote(in: Capsule())
                 .padding(.top, 10)
                 .transition(.opacity)
                 .allowsHitTesting(false)
@@ -227,7 +244,7 @@ extension CameraView {
             .font(.system(.caption2, weight: .medium))
             .foregroundStyle(Color.labCream)
             .padding(.horizontal, 8).frame(height: 20)
-            .labGlass(in: Capsule())
+            .labGlassNote(in: Capsule())
     }
 
     /// The frame counter, as a film camera's window shows it.
@@ -269,6 +286,7 @@ extension CameraView {
                         .buttonStyle(.plain)
                         .frame(width: Self.stopSlot, height: 44)
                         .accessibilityLabel(String(localized: "\(mm) 毫米，\(zoomText(Double(mm)))倍"))
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
                 .offset(x: Self.stopShift(stops.firstIndex(of: nearestStop ?? -1), of: stops.count))
@@ -301,12 +319,13 @@ extension CameraView {
                         }
                         .buttonStyle(.plain)
                         .frame(width: Self.stopSlot, height: 44)
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
                 .offset(x: Self.stopShift(status.frontZooms.firstIndex { abs(frontZoom - $0) < 0.01 }, of: status.frontZooms.count))
                 .animation(.snappy(duration: 0.3), value: frontZoom)
             } else {
-                Text(String(localized: "前置")).font(.system(.caption, weight: .semibold)).foregroundStyle(.secondary)
+                Text(String(localized: "前置")).font(.system(.caption, weight: .semibold)).foregroundStyle(Color.labDim)
             }
             Spacer(minLength: 0)
             if front && status.turnsFraming {

@@ -6,6 +6,8 @@
 	<array>
 		<string>NSUserActivityTypeLockedCameraCapture</string>
 	</array>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh-Hans</string>
 	<key>CFBundleLocalizations</key>
@@ -70,7 +72,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Spektra Cam 需要保存你冲洗出的照片到相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>来源设为“系统相册”时，Spektra Cam 直接读取相册里的原图来冲洗，不会改动它们。</string>
+	<string>从相册添加的照片只关联、不复制：Spektra Cam 读取相册里的原图来冲洗，不会改动它们。你选择替换或删除成片时，也要靠它找到旧的那张。</string>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>

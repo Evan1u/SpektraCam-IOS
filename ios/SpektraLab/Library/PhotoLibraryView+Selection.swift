@@ -21,6 +21,21 @@ extension PhotoLibraryView {
                         .foregroundStyle(Color.labCream.opacity(0.5))
                 }
                 Spacer()
+                Menu {
+                    StarChoices { n in
+                        model.rate(selected, n)
+                        model.libraryMessage = n == 0 ? String(localized: "已去掉 \(selected.count) 张的星级") : String(localized: "已给 \(selected.count) 张评 \(n) 星")
+                    }
+                } label: {
+                    Image(systemName: "star")
+                        .font(.system(.caption, weight: .semibold))
+                        .foregroundStyle(Color.labCream)
+                        .padding(.horizontal, 13)
+                        .frame(height: 32)
+                        .background(Color.white.opacity(0.16), in: Capsule())
+                }
+                .disabled(selected.isEmpty)
+                .accessibilityLabel(String(localized: "星级"))
                 let all = !selectablePhotoIDs.isEmpty && selected == selectablePhotoIDs
                 Button {
                     selected = all ? [] : selectablePhotoIDs
@@ -46,11 +61,11 @@ extension PhotoLibraryView {
                     Button {
                         let ids = model.library.map(\.id).filter { selected.contains($0) }
                         // The wall is newest first; a strip reads left to right, oldest first.
-                        pairing = PairSpec(left: ids[1], right: ids[0])
+                        pairing = Composing(spec: PairSpec(left: ids[1], right: ids[0]))
                     } label: { BarTile(title: String(localized: "双拼"), symbol: "rectangle.split.2x1") }
                     Button {
                         let ids = model.library.map(\.id).filter { selected.contains($0) }
-                        doubling = DoubleSpec(bottom: ids[1], top: ids[0])
+                        doubling = Composing(spec: DoubleSpec(bottom: ids[1], top: ids[0]))
                     } label: { BarTile(title: String(localized: "多重曝光"), symbol: "square.2.layers.3d") }
                 }
                 if selected.count == 1, let id = selected.first {
@@ -68,22 +83,22 @@ extension PhotoLibraryView {
                     .disabled(selected.isEmpty)
                 }
                 // 批量导出 (the selection only — an "everything edited" item was misread, the owner, 2026-11-17).
-                Button { exportQuestion = model.library.map(\.id).filter { selected.contains($0) } } label: {
+                askingExport(Button { exportQuestion = model.library.map(\.id).filter { selected.contains($0) } } label: {
                     BarTile(title: String(localized: "导出"), symbol: "square.and.arrow.up")
                 }
-                .disabled(selected.isEmpty)
-                Button {
+                .disabled(selected.isEmpty))
+                askingDelete(Button {
                     deleteIDs = selected
                     showingDelete = true
                 } label: { BarTile(title: String(localized: "删除"), symbol: "trash", destructive: true) }
-                .disabled(selected.isEmpty)
+                .disabled(selected.isEmpty), whileSelecting: true)
             }
             .buttonStyle(.plain)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
         // A dark base under the glass: over bright photos the glass alone washed the buttons out.
-        .background(Color.labInk.opacity(0.72), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .labGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .labGlassNote(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .stroke(Color.white.opacity(0.09), lineWidth: 1)
@@ -104,9 +119,11 @@ extension PhotoLibraryView {
                 .contentTransition(.numericText())
             Spacer(minLength: 4)
             // 全选 / 取消全选, as in 底片: every photo of the album shown.
-            let all = photosFeed.assets.map { a in (0..<a.count).map { a.object(at: $0).localIdentifier } } ?? []
-            let allOn = !all.isEmpty && count == all.count
-            Button { selectedAssets = allOn ? [] : all } label: {
+            let allOn = count > 0 && count == photosFeed.assets?.count
+            Button {
+                // Read only when pressed: a library's every id at each redraw held up each tap.
+                selectedAssets = allOn ? [] : photosFeed.assets.map { a in (0..<a.count).map { a.object(at: $0).localIdentifier } } ?? []
+            } label: {
                 Text(allOn ? String(localized: "取消全选") : String(localized: "全选"))
                     .font(.system(.caption, weight: .semibold))
                     .foregroundStyle(Color.labCream)
@@ -120,11 +137,11 @@ extension PhotoLibraryView {
             if count == 2 {
                 barAction(String(localized: "双拼"), "rectangle.split.2x1") {
                     let ids = await model.linkAssets(selectedAssets)
-                    if ids.count == 2 { pairing = PairSpec(left: ids[0], right: ids[1]) }
+                    if ids.count == 2 { pairing = Composing(spec: PairSpec(left: ids[0], right: ids[1])) }
                 }
                 barAction(String(localized: "多重曝光"), "square.2.layers.3d") {
                     let ids = await model.linkAssets(selectedAssets)
-                    if ids.count == 2 { doubling = DoubleSpec(bottom: ids[0], top: ids[1]) }
+                    if ids.count == 2 { doubling = Composing(spec: DoubleSpec(bottom: ids[0], top: ids[1])) }
                 }
             }
             if count == 1 {
@@ -144,7 +161,7 @@ extension PhotoLibraryView {
             }
             barAction(String(localized: "删除"), "trash") {
                 // Straight from Photos (iOS asks first; Recently Deleted keeps them 30 days).
-                if await model.deleteFromPhotos(selectedAssets) { selectedAssets.removeAll() }
+                if await model.deleteFromPhotos(selectedAssets) { leaveSelecting() }
             }
             .disabled(count == 0)
             barAction(String(localized: "粘贴配方"), "doc.on.clipboard") {
@@ -155,11 +172,11 @@ extension PhotoLibraryView {
             }
             .disabled(count == 0 || model.clipboardRecipe == nil)
         }
+        .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
         // The same dark base as 底片's bar: on glass alone, bright photos under it washed the buttons out.
-        .background(Color.labInk.opacity(0.72), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .labGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .labGlassNote(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .shadow(color: .black.opacity(0.36), radius: 26, y: 12)
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
@@ -189,19 +206,11 @@ extension PhotoLibraryView {
         .buttonStyle(.plain)
     }
 
-    /// 复制 / 粘贴 / 清除 for one photo's menus.
-    @ViewBuilder func recipeButtons(_ photo: LibraryPhoto) -> some View {
-        Button { copyRecipe(from: photo.id) } label: { Label(String(localized: "复制配方"), systemImage: "doc.on.doc") }
-        if let recipe = model.clipboardRecipe {
-            if model.recipeSourcePhotoID != photo.id {
-                Button {
-                    Task { @MainActor in await model.pasteRecipe(to: [photo.id]) }
-                } label: {
-                    Label(String(localized: "粘贴配方 · \(model.filmName(for: recipe.filmID))"), systemImage: "doc.on.clipboard")
-                }
-            }
-            Button { model.clearClipboard() } label: { Label(String(localized: "清除复制的配方"), systemImage: "xmark.circle") }
-        }
+    /// The selection is dealt with, as in Photos after a delete.
+    func leaveSelecting() {
+        selected.removeAll()
+        selectedAssets.removeAll()
+        selecting = false
     }
 
     func copyRecipe(from id: UUID) {

@@ -33,21 +33,23 @@ extension ViewModel {
         trash = []
         guard let data = try? Data(contentsOf: trashURL) else { return }
         guard let rows = try? JSONDecoder().decode([TrashEntry].self, from: data) else {
-            // Kept aside, as library.json is: the next save would write an empty trash over it.
-            try? FileManager.default.copyItem(at: trashURL, to: libraryRoot.appendingPathComponent("trash-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
+            trashURL.keepAside()
             return
         }
-        trash = rows.map { TrashedPhoto(photo: libraryPhoto(from: $0.entry), deletedAt: $0.deletedAt) }
+        trash = zip(libraryPhotos(from: rows.map(\.entry)), rows).map { TrashedPhoto(photo: $0, deletedAt: $1.deletedAt) }
             .sorted { $0.deletedAt > $1.deletedAt }
-        let cutoff = Date().addingTimeInterval(-Double(Self.trashKeepDays) * 86_400)
-        let expired = Set(trash.filter { $0.deletedAt < cutoff }.map(\.id))
-        if !expired.isEmpty { purgeTrash(expired) }
     }
 
-    func saveTrash() {
-        let rows = trash.map { TrashEntry(entry: Self.manifestEntry($0.photo), deletedAt: $0.deletedAt) }
-        guard let data = try? JSONEncoder().encode(rows) else { return }
-        try? data.write(to: trashURL, options: .atomic)
+    /// The photos whose days are over go for good. Only once the wall is read: a version still there may use the same
+    /// original, and with the wall empty it was deleted under it.
+    func purgeExpiredTrash() {
+        let cutoff = Date().addingTimeInterval(-Double(Self.trashKeepDays) * 86_400)
+        purgeTrash(Set(trash.filter { $0.deletedAt < cutoff }.map(\.id)))
+    }
+
+    @discardableResult
+    func saveTrash() -> Bool {
+        store(trash.map { TrashEntry(entry: Self.manifestEntry($0.photo), deletedAt: $0.deletedAt) }, at: trashURL)
     }
 
     /// Take photos off the wall into 最近删除. The trash is written before the manifest: a crash between them leaves
@@ -57,7 +59,11 @@ extension ViewModel {
         guard !moving.isEmpty else { return }
         let now = Date()
         trash.insert(contentsOf: moving.map { TrashedPhoto(photo: $0, deletedAt: now) }, at: 0)
-        saveTrash()
+        guard saveTrash() else {                // off the wall it would be in neither list
+            trash.removeFirst(moving.count)
+            sayUnsaved()
+            return
+        }
         for p in moving {
             try? FileManager.default.removeItem(at: largeDevelopURL(for: p.id))
             try? FileManager.default.removeItem(at: previewFrameURL(for: p.id))
@@ -72,9 +78,14 @@ extension ViewModel {
     func restoreFromTrash(_ ids: Set<UUID>) {
         let back = trash.filter { ids.contains($0.id) }.map(\.photo)
         guard !back.isEmpty else { return }
+        let before = library
         library.append(contentsOf: back.filter { p in !library.contains { $0.id == p.id } })
         library.sort { $0.createdAt > $1.createdAt }
-        saveLibraryManifest()
+        guard saveLibraryManifest() else {
+            library = before
+            sayUnsaved()
+            return
+        }
         trash.removeAll { ids.contains($0.id) }
         saveTrash()
         libraryMessage = String(localized: "已恢复 \(back.count) 张")

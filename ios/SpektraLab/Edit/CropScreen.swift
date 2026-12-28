@@ -31,14 +31,33 @@ struct CropScreen: View {
         let m = crop.mirrored == true
         _spin = State(initialValue: Double((m ? -crop.quarterTurns : crop.quarterTurns) * 90))
         _flip = State(initialValue: m)
+        // The whole picture, only straightened: turned back, it is whole again.
+        var whole = crop
+        (whole.cx, whole.cy, whole.width, whole.height) = (0.5, 0.5, 1, 1)
+        let fit = whole.fitted(in: CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale))
+        if max(abs(fit.width - crop.width), abs(fit.height - crop.height), abs(fit.cx - crop.cx), abs(fit.cy - crop.cy)) < 0.002 {
+            _composed = State(initialValue: whole)
+        }
+    }
+
+    /// The box as it was made by hand, before 拉直 and the perspective shrank it to stay on the picture: it grows back as
+    /// they are turned back. Nil: the crop itself.
+    @State private var composed: FrameCrop?
+
+    private func reshape(_ change: (inout FrameCrop) -> Void) {
+        var whole = composed ?? crop
+        change(&whole)
+        composed = whole
+        crop = whole.fitted(in: source)
     }
 
     /// A quarter turn on screen: the stage's sides swap.
     private var sideways: Bool { Int((spin / 90).rounded()) % 2 != 0 }
-    /// The crop when a drag began, and which part of the box the finger holds.
-    @State private var dragStart: (crop: FrameCrop, part: Part)?
+    /// The crop when a drag began, which part of the box the finger holds, and how far it had come by then (after a pinch).
+    @State private var dragStart: (crop: FrameCrop, part: Part, from: CGSize)?
 
-    private enum Part { case move, topLeft, topRight, bottomLeft, bottomRight }
+    /// The box's sides the finger holds, −1 the left or top one, 1 the right or bottom: both a corner, neither the picture.
+    private typealias Part = (x: Int, y: Int)
 
     private var source: CGSize { CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale) }
 
@@ -49,7 +68,7 @@ struct CropScreen: View {
                     Text(autoNote)
                         .font(.footnote.weight(.semibold))
                         .padding(.horizontal, 14).frame(height: 34)
-                        .labGlass(in: Capsule())
+                        .labGlassNote(in: Capsule())
                         .padding(.top, 64)
                         .transition(.opacity)
                         .allowsHitTesting(false)
@@ -98,6 +117,7 @@ struct CropScreen: View {
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { g in
+                        if g.translation == .zero { dragStart = nil; frozen = nil }      // a new finger, whatever became of the last
                         if pinchStart == nil {
                             drag(start: toStage(g.startLocation, area: area, inner: inner),
                                  translation: toStage(g.translation), inner: inner)
@@ -119,7 +139,7 @@ struct CropScreen: View {
                 Spacer()
                 Text(String(localized: "裁剪")).font(.headline)
                 Spacer()
-                Button(String(localized: "完成")) { onDone(crop) }.fontWeight(.semibold)
+                Button(String(localized: "完成")) { onDone(crop.snapped(in: source)) }.fontWeight(.semibold)
             }
             .foregroundStyle(Color.labCream)
             .padding(.horizontal, 18)
@@ -144,7 +164,7 @@ struct CropScreen: View {
     // MARK: the picture and the box
     //
     // As in Photos: the box sits still, filling the stage; drag moves the picture under it, pinch zooms it.
-    // The corners still reshape the box; it grows back to fill the stage when the finger lifts.
+    // The corners and sides reshape the box; it grows back to fill the stage when the finger lifts.
 
     /// Source (view) pixel → stage point: `origin + p * s`. Held still while a finger is down.
     private struct Mapping { var s: CGFloat; var origin: CGPoint }
@@ -208,6 +228,7 @@ struct CropScreen: View {
         withTransaction(still) {
             spin += d
             crop = crop.turned(-1)
+            composed = composed?.turned(-1)
             turnLag = -d
             turnScale = after > 0 ? before / after : 1
         }
@@ -221,6 +242,7 @@ struct CropScreen: View {
         withAnimation(.easeInOut(duration: 0.3)) {
             flip.toggle()
             crop = crop.flipped(vertically: false)
+            composed = composed?.flipped(vertically: false)
         }
     }
 
@@ -235,6 +257,7 @@ struct CropScreen: View {
         let floor = FrameCrop.minSide / max(start.width, start.height)
         let k = max(Double(1 / max(mag, 0.01)), floor)
         crop = zoomed(start, by: k)
+        composed = nil
     }
 
     /// `c` with its sides times `k` about its centre; zooming out past the picture's edge pulls the centre in,
@@ -274,6 +297,8 @@ struct CropScreen: View {
                                     (CGPoint(x: r.minX, y: r.maxY), 1.0, -1.0), (CGPoint(x: r.maxX, y: r.maxY), -1.0, -1.0)] {
                     p.move(to: CGPoint(x: c.x + l * sx, y: c.y)); p.addLine(to: c); p.addLine(to: CGPoint(x: c.x, y: c.y + l * sy))
                 }
+                for x in [r.minX, r.maxX] { p.move(to: CGPoint(x: x, y: r.midY - l / 2)); p.addLine(to: CGPoint(x: x, y: r.midY + l / 2)) }
+                for y in [r.minY, r.maxY] { p.move(to: CGPoint(x: r.midX - l / 2, y: y)); p.addLine(to: CGPoint(x: r.midX + l / 2, y: y)) }
             }
             .stroke(Color.white, style: StrokeStyle(lineWidth: 4, lineCap: .square))
         }
@@ -287,56 +312,59 @@ struct CropScreen: View {
             let r = crop.rect(in: source)
             let box = CGRect(x: mapping.origin.x + r.minX * k, y: mapping.origin.y + r.minY * k,
                              width: r.width * k, height: r.height * k)
-            let reach: CGFloat = 36
-            func near(_ c: CGPoint) -> Bool { hypot(p.x - c.x, p.y - c.y) < reach }
-            let part: Part = near(CGPoint(x: box.minX, y: box.minY)) ? .topLeft
-                : near(CGPoint(x: box.maxX, y: box.minY)) ? .topRight
-                : near(CGPoint(x: box.minX, y: box.maxY)) ? .bottomLeft
-                : near(CGPoint(x: box.maxX, y: box.maxY)) ? .bottomRight : .move
-            dragStart = (crop, part)
-            if part != .move { frozen = mapping }           // reshaping: the picture holds still, the box moves
+            /// The side `reach` from the finger, the nearer of the two.
+            func side(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat, reach: CGFloat) -> Int {
+                min(abs(v - lo), abs(v - hi)) >= reach ? 0 : abs(v - lo) <= abs(v - hi) ? -1 : 1
+            }
+            var part: Part = (side(p.x, box.minX, box.maxX, reach: 30), side(p.y, box.minY, box.maxY, reach: 30))
+            if part.x == 0 || part.y == 0 {                 // one side alone: a finger closer to it, or it is the picture's
+                part = (side(p.x, box.minX, box.maxX, reach: 20), side(p.y, box.minY, box.maxY, reach: 20))
+            }
+            // Left over from a pinch: it goes on moving the picture, from where it is.
+            if !box.insetBy(dx: -30, dy: -30).contains(p) || translation != .zero { part = (0, 0) }
+            dragStart = (crop, part, translation)
+            if part != (0, 0) { frozen = mapping }          // reshaping: the picture holds still, the box moves
         }
         guard let start = dragStart else { return }
-        let d = CGSize(width: translation.width / k, height: translation.height / k)
-        var r = start.crop.rect(in: source)
-        switch start.part {
-        case .move:
-            r = r.offsetBy(dx: -d.width, dy: -d.height)      // the picture follows the finger
-        default:
-            // The opposite corner stays put.
-            let left = start.part == .topLeft || start.part == .bottomLeft
-            let top = start.part == .topLeft || start.part == .topRight
-            let anchor = CGPoint(x: left ? r.maxX : r.minX, y: top ? r.maxY : r.minY)
-            let minSide = FrameCrop.minSide * min(source.width, source.height)
-            var w = max(minSide, (left ? r.maxX - (r.minX + d.width) : r.maxX + d.width - r.minX))
-            var h = max(minSide, (top ? r.maxY - (r.minY + d.height) : r.maxY + d.height - r.minY))
-            if let ratio = start.crop.ratio(source: source) {
-                // Follow whichever side the finger moved more; the other keeps the ratio.
-                if abs(d.width) * 1 >= abs(d.height) * ratio { h = w / ratio } else { w = h * ratio }
+        let d = CGSize(width: (translation.width - start.from.width) / k, height: (translation.height - start.from.height) / k)
+        let r0 = start.crop.rect(in: source), held = start.part, ratio = start.crop.ratio(source: source)
+        let minSide = FrameCrop.minSide * min(source.width, source.height)
+        /// The crop with the finger that far from where it came down.
+        func at(_ dx: CGFloat, _ dy: CGFloat) -> FrameCrop {
+            var r = r0
+            if held == (0, 0) {
+                r = r.offsetBy(dx: -dx, dy: -dy)                 // the picture follows the finger
+            } else {
+                // The opposite corner stays put, or the middle of the opposite side.
+                var w = held.x == 0 ? r.width : max(minSide, r.width + dx * CGFloat(held.x))
+                var h = held.y == 0 ? r.height : max(minSide, r.height + dy * CGFloat(held.y))
+                if let ratio {
+                    // Follow whichever side the finger moved more; the other keeps the ratio.
+                    if held.y == 0 || held.x != 0 && abs(d.width) >= abs(d.height) * ratio { h = w / ratio } else { w = h * ratio }
+                }
+                r = CGRect(x: held.x == 0 ? r.midX - w / 2 : held.x < 0 ? r.maxX - w : r.minX,
+                           y: held.y == 0 ? r.midY - h / 2 : held.y < 0 ? r.maxY - h : r.minY, width: w, height: h)
             }
-            r = CGRect(x: left ? anchor.x - w : anchor.x, y: top ? anchor.y - h : anchor.y, width: w, height: h)
+            var c = start.crop
+            c.setRect(r, in: source)
+            return c
         }
-        var next = start.crop
-        next.setRect(r, in: source)
-        if next.fits(in: source) {
-            crop = next
-        } else if start.part == .move {
-            // Stop at the picture's edge and slide along it: the most of each axis's move that still fits.
-            // (Keeping only the start's value on the blocked axis snapped the picture back where the drag began.)
-            let r0 = start.crop.rect(in: source)
-            func moved(_ dx: CGFloat, _ dy: CGFloat) -> FrameCrop {
-                var c = start.crop; c.setRect(r0.offsetBy(dx: -dx, dy: -dy), in: source); return c
-            }
-            func most(_ fits: (CGFloat) -> Bool) -> CGFloat {
-                if fits(1) { return 1 }
-                var lo: CGFloat = 0, hi: CGFloat = 1
-                for _ in 0..<16 { let mid = (lo + hi) / 2; if fits(mid) { lo = mid } else { hi = mid } }
-                return lo
-            }
-            let tx = most { moved($0 * d.width, 0).fits(in: source) }
-            let ty = most { moved(tx * d.width, $0 * d.height).fits(in: source) }
-            crop = moved(tx * d.width, ty * d.height)
+        // Stop at the picture's edge and slide along it: the most of each axis's way that still fits, of both at once where
+        // the box keeps a shape. (Keeping only the last place that fitted left a quick drag short of the edge.)
+        func most(_ crop: (CGFloat) -> FrameCrop) -> CGFloat {
+            if crop(1).fits(in: source) { return 1 }
+            var lo: CGFloat = 0, hi: CGFloat = 1
+            for _ in 0..<16 { let mid = (lo + hi) / 2; if crop(mid).fits(in: source) { lo = mid } else { hi = mid } }
+            return lo
         }
+        if held != (0, 0), ratio != nil {
+            let t = most { at($0 * d.width, $0 * d.height) }
+            crop = at(t * d.width, t * d.height)
+        } else {
+            let tx = most { at($0 * d.width, 0) }, ty = most { at(tx * d.width, $0 * d.height) }
+            crop = at(tx * d.width, ty * d.height)
+        }
+        if crop != start.crop { composed = nil }
     }
 
     // MARK: controls
@@ -348,12 +376,16 @@ struct CropScreen: View {
                 Spacer()
                 Text(String(format: "%.1f°", shownAngle))
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(crop.angle == 0 ? Color.secondary : Color.labCream)
-                    .onTapGesture(count: 2) { setAngle(0) }
+                    .foregroundStyle(crop.angle == 0 ? Color.labDim : Color.labCream)
             }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { setAngle(0) }
+            .accessibilityHidden(true)      // the slider says both
             Slider(value: Binding(get: { shownAngle }, set: { setAngle((($0 * 10).rounded() / 10) * (flip ? -1 : 1)) }),
                    in: -FrameCrop.maxAngle...FrameCrop.maxAngle)
                 .tint(Color.labRed)
+                .accessibilityLabel(String(localized: "拉直"))
+                .accessibilityValue(String(format: "%.1f°", shownAngle))
 
             // Perspective: a building's converging verticals (垂直) or a wall seen from the side (水平) made square.
             // As seen: the stored keystones are in the photograph's own axes, the sliders in the screen's.
@@ -365,9 +397,11 @@ struct CropScreen: View {
                 chip(autoBusy ? String(localized: "正在找线…") : String(localized: "自动"), symbol: "wand.and.stars", on: false, action: autoUpright)
                     .disabled(autoBusy)
                 chip("", symbol: "rotate.left", on: false, action: turnLeft)
+                    .accessibilityLabel(String(localized: "向左转 90°"))
                 chip("", symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right", on: false, action: mirror)
+                    .accessibilityLabel(String(localized: "水平翻转"))
                 ForEach(FrameCrop.Aspect.allCases) { a in
-                    chip(a.title, on: crop.aspect == a) { setAspect(a, portrait: crop.portrait) }
+                    chip(a.title, on: crop.aspect == a) { setAspect(a, portrait: standsUpright(a)) }
                 }
                 // 横 / 竖 as seen: a quarter turn swaps them.
                 chip(crop.portrait != sideways ? String(localized: "竖") : String(localized: "横"), symbol: "rectangle.portrait.rotate", on: false) {
@@ -379,7 +413,7 @@ struct CropScreen: View {
 
             Button(String(localized: "重置")) {
                 withAnimation(.easeInOut(duration: 0.3)) {
-                    crop = FrameCrop()
+                    crop = FrameCrop(); composed = nil
                     spin = (spin / 360).rounded() * 360; flip = false
                 }
             }
@@ -413,20 +447,25 @@ struct CropScreen: View {
             .background(on ? Color.labCream : Color.white.opacity(0.1), in: Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// One perspective slider; a double tap on the number sets it back to 0.
+    /// One perspective slider; a double tap on its name or number sets it back to 0.
     private func keystoneRow(_ title: String, value: Double, set: @escaping (Double) -> Void) -> some View {
         HStack(spacing: 10) {
-            Text(title).font(.footnote).frame(width: 64, alignment: .leading)
+            Text(title).font(.footnote).lineLimit(1).minimumScaleFactor(0.6).frame(width: 64, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { set(0) }
             Slider(value: Binding(get: { value }, set: { set(($0 * 100).rounded() / 100) }), in: -1...1)
                 .tint(Color.labRed)
             Text(String(format: "%+.0f", value * 100))
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(value == 0 ? Color.secondary : Color.labCream)
+                .foregroundStyle(value == 0 ? Color.labDim : Color.labCream)
                 .frame(width: 36, alignment: .trailing)
+                .contentShape(Rectangle())
                 .onTapGesture(count: 2) { set(0) }
         }
+        .accessibilityElement(children: .combine)
     }
 
     /// 自动: straighten and perspective from the picture's straight lines (`AutoUpright`), then the box fitted to it.
@@ -444,11 +483,13 @@ struct CropScreen: View {
                 withAnimation { autoNote = nil }
                 return
             }
-            var next = crop
-            next.angle = fit.angle
-            next.keystoneV = fit.keystoneV == 0 ? nil : fit.keystoneV
-            next.keystoneH = fit.keystoneH == 0 ? nil : fit.keystoneH
-            withAnimation(.easeOut(duration: 0.2)) { crop = next.fitted(in: source) }
+            withAnimation(.easeOut(duration: 0.2)) {
+                reshape {
+                    $0.angle = fit.angle
+                    $0.keystoneV = fit.keystoneV == 0 ? nil : fit.keystoneV
+                    $0.keystoneH = fit.keystoneH == 0 ? nil : fit.keystoneH
+                }
+            }
         }
     }
 
@@ -469,18 +510,21 @@ struct CropScreen: View {
     }
 
     private func setKeystone(v: Double, h: Double) {
-        var next = crop
-        next.keystoneV = abs(v) < 0.005 ? nil : v
-        next.keystoneH = abs(h) < 0.005 ? nil : h
-        crop = next.fitted(in: source)
+        reshape {
+            $0.keystoneV = abs(v) < 0.005 ? nil : v
+            $0.keystoneH = abs(h) < 0.005 ? nil : h
+        }
     }
 
-    private var shownAngle: Double { flip ? -crop.angle : crop.angle }
+    private var shownAngle: Double { (flip ? -crop.angle : crop.angle) + 0 }          // + 0: no "-0.0"
 
-    private func setAngle(_ a: Double) {
-        var next = crop
-        next.angle = a
-        crop = next.fitted(in: source)
+    private func setAngle(_ a: Double) { reshape { $0.angle = a } }
+
+    /// Which way up a shape just picked stands: 原始 as the photograph, another as the box does now (a square one: as the
+    /// photograph). An upright photo's 原始 was a crop on its side.
+    private func standsUpright(_ a: FrameCrop.Aspect) -> Bool {
+        let box = crop.rect(in: source)
+        return a == .original || abs(box.width - box.height) < 1 ? source.height > source.width : box.height > box.width
     }
 
     /// The largest box of the new shape round the current centre that fits.
@@ -488,10 +532,16 @@ struct CropScreen: View {
         var next = crop
         next.aspect = a
         next.portrait = portrait
-        guard let ratio = next.ratio(source: source) else { crop = next; return }
+        guard let ratio = next.ratio(source: source) else {
+            crop = next
+            composed?.aspect = a
+            composed?.portrait = portrait
+            return
+        }
         let w = min(source.width, source.height * ratio)
         next.setRect(CGRect(x: next.cx * source.width - w / 2, y: next.cy * source.height - w / ratio / 2,
                             width: w, height: w / ratio), in: source)
+        composed = next
         crop = next.fitted(in: source)
     }
 }

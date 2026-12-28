@@ -55,20 +55,27 @@ extension DecodedFrame {
         return self
     }
 
-    /// A smaller copy (nearest pixel), its long edge at most `longEdge`.
+    /// A smaller copy (each pixel the mean of those it covers), its long edge at most `longEdge`.
     func downsampled(longEdge: Int) -> DecodedFrame {
         let long = max(width, height)
         guard long > longEdge else { return self }
         let k = Double(long) / Double(longEdge)
         let w = max(1, Int(Double(width) / k)), h = max(1, Int(Double(height) / k))
         var out = [Float](repeating: 0, count: w * h * 3)
+        let columns = (0...w).map { min(Int(Double($0) * k), width) }
         pixels.withUnsafeBufferPointer { p in
             for y in 0..<h {
-                let sy = min(Int((Double(y) + 0.5) * k), height - 1)
+                let rows = Int(Double(y) * k)..<min(Int(Double(y + 1) * k), height)
                 for x in 0..<w {
-                    let sx = min(Int((Double(x) + 0.5) * k), width - 1)
-                    let s = (sy * width + sx) * 3, d = (y * w + x) * 3
-                    out[d] = p[s]; out[d + 1] = p[s + 1]; out[d + 2] = p[s + 2]
+                    var sum = SIMD3<Float>(repeating: 0)
+                    for sy in rows {
+                        for sx in columns[x]..<columns[x + 1] {
+                            let s = (sy * width + sx) * 3
+                            sum += SIMD3(p[s], p[s + 1], p[s + 2])
+                        }
+                    }
+                    let mean = sum / Float(rows.count * (columns[x + 1] - columns[x])), d = (y * w + x) * 3
+                    out[d] = mean.x; out[d + 1] = mean.y; out[d + 2] = mean.z
                 }
             }
         }

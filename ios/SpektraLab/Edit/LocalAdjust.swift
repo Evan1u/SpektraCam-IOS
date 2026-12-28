@@ -33,13 +33,14 @@ final class LocalBlend: @unchecked Sendable {
         var a: SIMD4<Float>     // linear: x0 y0 x1 y1 · radial: cx cy rx ry · luminance: low high soft
         var b: SIMD4<Float>     // radial: feather
     }
-    private struct Head { var size: SIMD2<UInt32>; var sourceSize: SIMD2<UInt32>; var count: Int32; var pad = SIMD3<Int32>() }
+    /// `place`: where the source lies on the whole picture the parts are drawn on (`Layer2Renderer.place`).
+    private struct Head { var size: SIMD2<UInt32>; var sourceSize: SIMD2<UInt32>; var place: SIMD4<Float>; var count: Int32; var pad = SIMD3<Int32>() }
 
     private static let source = """
     #include <metal_stdlib>
     using namespace metal;
     struct Part { int kind; int combine; int inverted; int slot; float4 a; float4 b; };
-    struct Head { uint2 size; uint2 sourceSize; int count; int3 pad; };
+    struct Head { uint2 size; uint2 sourceSize; float4 place; int count; int3 pad; };
 
     static float slotValue(int slot, float2 p, texture2d<float> t0, texture2d<float> t1, texture2d<float> t2,
                            texture2d<float> t3) {
@@ -52,8 +53,10 @@ final class LocalBlend: @unchecked Sendable {
         }
     }
 
-    static float maskAt(float2 p, constant Head& h, constant Part* parts, device const ushort4* src,
+    // `at`: the place on the source, 0…1; `p`: the same on the whole picture.
+    static float maskAt(float2 at, constant Head& h, constant Part* parts, device const ushort4* src,
                         texture2d<float> t0, texture2d<float> t1, texture2d<float> t2, texture2d<float> t3) {
+        float2 p = h.place.xy + at * h.place.zw;
         float m = 0.0;
         for (int i = 0; i < h.count; i++) {
             Part q = parts[i];
@@ -69,7 +72,7 @@ final class LocalBlend: @unchecked Sendable {
             } else if (q.kind == 2) {
                 c = slotValue(q.slot, p, t0, t1, t2, t3);
             } else {
-                uint2 si = min(uint2(p * float2(h.sourceSize)), h.sourceSize - 1);
+                uint2 si = min(uint2(at * float2(h.sourceSize)), h.sourceSize - 1);
                 float3 rgb = float3(src[si.y * h.sourceSize.x + si.x].rgb) / 65535.0;
                 float y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
                 float soft = max(q.a.z, 0.001);
@@ -124,9 +127,10 @@ final class LocalBlend: @unchecked Sendable {
     }
 
     /// `layer` blended into `whole` (both the finish pass's RGBA16 buffers at `source`'s size) through `l`'s mask.
-    /// `source` is what the pass ran on — where subject / person masks are looked for and luminance is read.
-    func blend(_ layer: MTLBuffer, into whole: MTLBuffer, source: Layer2Source, _ l: LocalAdjustment) throws {
-        try run(pass, width: source.width, height: source.height, source: source, l) { encoder in
+    /// `source` is what the pass ran on — where subject / person masks are looked for (of a `part`: on the whole) and
+    /// luminance is read.
+    func blend(_ layer: MTLBuffer, into whole: MTLBuffer, source: Layer2Source, part: Layer2Part? = nil, _ l: LocalAdjustment) throws {
+        try run(pass, width: source.width, height: source.height, source: source, part: part, l) { encoder in
             encoder.setBuffer(whole, offset: 0, index: 0)
             encoder.setBuffer(layer, offset: 0, index: 1)
         }
@@ -153,16 +157,17 @@ final class LocalBlend: @unchecked Sendable {
     }
 
     /// One of the two kernels over a `width` × `height` grid with `l`'s parts, `bind` setting buffers 0 and 1.
-    private func run(_ pipeline: MTLComputePipelineState, width: Int, height: Int, source: Layer2Source,
+    private func run(_ pipeline: MTLComputePipelineState, width: Int, height: Int, source: Layer2Source, part: Layer2Part? = nil,
                      _ l: LocalAdjustment, _ bind: (MTLComputeCommandEncoder) -> Void) throws {
+        let picture = part?.whole ?? source
         var textures: [MTLTexture] = []
         var parts: [Part] = []
         for q in l.mask.prefix(LocalAdjustment.maxParts) {
             var slot: Int32 = 0
             if q.usesTexture {
                 let t: MTLTexture = q.kind == .brush
-                    ? brushes.texture(q.strokes, width: source.width, height: source.height) ?? masks.empty
-                    : masks.mask(source, kind: q.kind) ?? masks.empty
+                    ? brushes.texture(q.strokes, width: picture.width, height: picture.height) ?? masks.empty
+                    : masks.mask(picture, kind: q.kind) ?? masks.empty
                 slot = Int32(textures.count)
                 textures.append(t)
             }
@@ -182,7 +187,8 @@ final class LocalBlend: @unchecked Sendable {
                               a: a, b: SIMD4(Float(q.feather), 0, 0, 0)))
         }
         var head = Head(size: SIMD2(UInt32(width), UInt32(height)),
-                        sourceSize: SIMD2(UInt32(source.width), UInt32(source.height)), count: Int32(parts.count))
+                        sourceSize: SIMD2(UInt32(source.width), UInt32(source.height)),
+                        place: Layer2Renderer.place(part?.rect), count: Int32(parts.count))
         guard !parts.isEmpty, let commands = queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else {
             throw Layer2Renderer.Failure.gpu("the local blend could not be encoded")
         }
@@ -223,7 +229,7 @@ final class SubjectMasks: @unchecked Sendable {
         lock.lock()
         if let hit = cache.first(where: { $0.key == key }) { lock.unlock(); return hit.texture }
         lock.unlock()
-        let found = Self.find(source, kind: kind, device: device) ?? empty
+        let found = GPUWork.run { Self.find(source, kind: kind, device: device) } ?? empty
         lock.lock()
         cache.append((key, found))
         if cache.count > 6 { cache.removeFirst() }

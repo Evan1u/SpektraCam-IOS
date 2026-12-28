@@ -16,6 +16,13 @@ enum PhotoAssets {
         PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil).firstObject
     }
 
+    /// Those of `ids` that are in Photos, as far as the app may look; one in Photos' Recently Deleted is not.
+    static func existing(_ ids: [String]) -> Set<String> {
+        var there = Set<String>()
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { a, _, _ in there.insert(a.localIdentifier) }
+        return there
+    }
+
     /// The file a photo was taken as: the RAW of a RAW + JPEG pair, else the original photo
     /// (never Photos' edited rendition).
     static func originalResource(_ asset: PHAsset) -> PHAssetResource? {
@@ -59,21 +66,52 @@ enum PhotoAssets {
         return id
     }
 
-    static func thumbnail(_ asset: PHAsset, side: CGFloat, manager: PHImageManager = .default()) async -> UIImage? {
+    /// The sharp one, or the quick one when it does not come (in iCloud only, and no network).
+    static func thumbnail(_ asset: PHAsset, side: CGFloat) async -> UIImage? {
+        let all = AsyncStream<UIImage> { out in
+            let request = thumbnails(asset, side: side, manager: .default()) { image, last in
+                if let image { out.yield(image) }
+                if last { out.finish() }
+            }
+            out.onTermination = { _ in PHImageManager.default().cancelImageRequest(request) }
+        }
+        var best: UIImage?
+        for await image in all { best = image }
+        return best
+    }
+
+    /// What Photos has of it on the phone, small. Waits for it: never on the main thread.
+    static func small(_ asset: PHAsset, side: CGFloat) -> UIImage? {
+        let options = PHImageRequestOptions()
+        options.isSynchronous = true        // with the quick format it answers nothing
+        options.resizeMode = .fast
+        var picture: UIImage?
+        PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFill, options: options) {
+            image, _ in picture = image
+        }
+        guard let picture, case let k = side / max(min(picture.size.width, picture.size.height), 1), k < 0.6 else { return picture }
+        return picture.preparingThumbnail(of: CGSize(width: picture.size.width * k, height: picture.size.height * k))
+    }
+
+    /// A quick picture, a few frames later, then the sharp one, which may have to come from iCloud.
+    static func thumbnails(_ asset: PHAsset, side: CGFloat, manager: PHImageManager,
+                           take: @escaping (UIImage?, _ last: Bool) -> Void) -> PHImageRequestID {
+        manager.requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFill, options: quick) { image, info in
+            take(image, (info?[PHImageResultIsDegradedKey] as? Bool) != true)
+        }
+    }
+
+    private static var quick: PHImageRequestOptions {
         let options = PHImageRequestOptions()
         options.deliveryMode = .opportunistic
         options.isNetworkAccessAllowed = true
         options.resizeMode = .fast
-        return await withCheckedContinuation { done in
-            var finished = false
-            manager.requestImage(for: asset, targetSize: CGSize(width: side, height: side),
-                                 contentMode: .aspectFill, options: options) { image, info in
-                // Opportunistic delivery calls back twice: a quick degraded image, then the real one.
-                let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                guard !finished, !degraded || image == nil else { return }
-                finished = true
-                done.resume(returning: image)
-            }
-        }
+        return options
+    }
+
+    /// `thumbnails` of these will soon be asked for: Photos makes them ready, for the very same request only.
+    static func expect(_ assets: [PHAsset], side: CGFloat, manager: PHCachingImageManager) {
+        manager.stopCachingImagesForAllAssets()
+        manager.startCachingImages(for: assets, targetSize: CGSize(width: side, height: side), contentMode: .aspectFill, options: quick)
     }
 }

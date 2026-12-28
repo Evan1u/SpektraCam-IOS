@@ -141,7 +141,7 @@ struct VideoSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).foregroundStyle(Color.labCream)
-                    Text(note).font(.caption).foregroundStyle(.secondary)
+                    Text(note).font(.caption).foregroundStyle(Color.labCream.opacity(0.5))
                 }
                 Spacer()
                 if on { Image(systemName: "checkmark").foregroundStyle(Color.labRed) }

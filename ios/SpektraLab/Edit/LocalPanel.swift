@@ -31,10 +31,10 @@ extension LocalAdjustment.Kind {
     var hint: String {
         switch self {
         case .linear: String(localized: "在照片上拖两个圆点：实心点一端是全部效果，空心点一端没有效果。")
-        case .radial: String(localized: "在照片上拖中心移动，拖右边和下边的圆点改大小。")
+        case .radial: String(localized: "在照片上拖中心移动，拖边上的圆点改大小。")
         case .subject: String(localized: "自动找出照片里的主体（人、动物、物件）。打开「反向」就是只调背景。")
         case .person: String(localized: "自动找出照片里的人，连头发边缘。打开「反向」就是只调人以外的部分。")
-        case .brush: String(localized: "用手指在照片上涂出要调的地方，切到「擦」擦掉。放大时不能涂，先缩回整张。")
+        case .brush: String(localized: "用手指在照片上涂出要调的地方，切到「擦」擦掉。双指放大后涂得更细。")
         case .sky: String(localized: "自动找出从照片顶边连过来的亮而不偏暖的区域：蓝天、阴天的白天空。夕阳染红的天、只从树叶缝里露出的天找不全，可以再「相加」一个渐变或画笔补上。")
         case .luminance: String(localized: "选出照片里亮度在这个范围的地方。默认是最亮的部分，常常就是天空；再「交集」一个渐变，就只剩上方的天空。")
         }
@@ -140,6 +140,7 @@ struct LocalPanel: View {
                                 .background(i == selected ? Color.labCream : Color.white.opacity(0.08), in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(i == selected ? .isSelected : [])
                     }
                 }
             }
@@ -164,7 +165,7 @@ struct LocalPanel: View {
     /// The chosen part's own controls.
     @ViewBuilder private func partControls(_ c: LocalAdjustment, _ i: Int) -> some View {
         let q = c.mask[i]
-        Text(q.kind.hint).font(.caption).foregroundStyle(.secondary)
+        Text(q.kind.hint).font(.caption).foregroundStyle(Color.labDim)
         switch q.kind {
         case .radial:
             FinishSlider(title: String(localized: "羽化"), value: Binding(get: { q.feather * 100 }, set: { v in
@@ -275,18 +276,18 @@ extension ViewModel {
 
 // MARK: - on the picture
 
-/// The chosen part over the picture (aspect-fit in `area`): handles for a gradient or a radial, a surface to paint on
-/// for a brush, and the layer's whole mask in red for a moment after it changes (or 显示范围) — all the time while a
-/// brush part is chosen.
+/// The chosen part over the picture: handles for a gradient or a radial, a surface to paint on for a brush, and the layer's
+/// whole mask in red for a moment after it changes (or 显示范围) — all the time while a brush part is chosen. One finger is
+/// the part's, two are the picture's.
 struct LocalOverlay: View {
     var model: ViewModel
-    let picture: CGSize
-    let area: CGSize
+    let fit: PictureFit
     @AppStorage(BrushSettings.size) private var brushSize = 6.0
     @AppStorage(BrushSettings.hardness) private var brushHardness = 50.0
     @AppStorage(BrushSettings.flow) private var brushFlow = 100.0
     @AppStorage(BrushSettings.erase) private var brushErase = false
-    @State private var start: MaskPart?
+    /// The handle a finger has: its number, the part as it was then, and where the finger came down.
+    @State private var held: (grip: Int, part: MaskPart, from: CGPoint)?
     @State private var tint: (key: Int, image: CGImage?)?
     @State private var tinted = false
     @State private var tintTask: Task<Void, Never>?
@@ -294,23 +295,49 @@ struct LocalOverlay: View {
     @State private var live: [CGPoint] = []
 
     var body: some View {
-        let k = min(area.width / max(picture.width, 1), area.height / max(picture.height, 1))
-        let shown = CGSize(width: picture.width * k, height: picture.height * k)
+        let place = fit.rect, shown = place.size
         let layers = model.recipe.localAdjustments ?? []
-        ZStack(alignment: .topLeading) {
-            if let l = layers.first(where: { $0.id == model.selectedLocal }) ?? layers.last {
-                let i = min(model.selectedLocalPart, l.mask.count - 1)
+        if let l = layers.first(where: { $0.id == model.selectedLocal }) ?? layers.last {
+            let i = min(model.selectedLocalPart, l.mask.count - 1), brush = l.mask[i].kind == .brush
+            ZStack(alignment: .topLeading) {
                 maskTint(l, i, shown)
                 switch l.mask[i].kind {
-                case .linear: linear(l, i, shown)
-                case .radial: radial(l, i, shown)
-                case .brush: brush(l, i, shown)
+                case .linear: linear(l.mask[i], shown)
+                case .radial: radial(l.mask[i], shown)
+                case .brush: stroke(shown)
                 case .subject, .person, .luminance, .sky: EmptyView()
                 }
+                ForEach(Array(Self.grips(l.mask[i]).enumerated()), id: \.offset) { _, grip in
+                    Circle().fill(grip.filled ? Color.labRed : Color.black.opacity(0.35))
+                        .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                        .frame(width: 22, height: 22)
+                        .position(pt(grip.at.x, grip.at.y, shown))
+                }
+            }
+            .frame(width: shown.width, height: shown.height)
+            .position(x: place.midX, y: place.midY)
+            .frame(width: fit.view.width, height: fit.view.height)
+            .clipped()
+            .allowsHitTesting(false)
+            .overlay {
+                Color.clear.contentShape(Rectangle())
+                    .gesture(FingerDrag(takes: { brush ? place.contains($0) : grip(at: $0, l.mask[i]) != nil },
+                                        began: { p in
+                                            if brush { live = [fit.point(p)] } else { held = grip(at: p, l.mask[i]).map { ($0, l.mask[i], p) } }
+                                        },
+                                        moved: { brush ? paint(to: $0) : drag(to: $0, l, i) },
+                                        ended: { kept in
+                                            if brush { kept ? commit(l, i) : (live = []) }
+                                            else if !kept, let held { replace(l, i, held.part) }       // a second finger: the picture's
+                                            held = nil
+                                        }))
+                    .gesture(PictureTouch(on: brush, UITapGestureRecognizer()) { _, at in
+                        guard place.contains(at) else { return }
+                        live = [fit.point(at)]
+                        commit(l, i)
+                    })
             }
         }
-        .frame(width: shown.width, height: shown.height)
-        .frame(width: area.width, height: area.height)
     }
 
     // MARK: the mask in red
@@ -345,7 +372,7 @@ struct LocalOverlay: View {
     }
 
     private func maskKey(_ l: LocalAdjustment) -> Int {
-        var h = Hasher(); h.combine(l.mask); h.combine(Int(picture.width)); h.combine(Int(picture.height))
+        var h = Hasher(); h.combine(l.mask); h.combine(Int(fit.picture.width)); h.combine(Int(fit.picture.height))
         return h.finalize()
     }
 
@@ -361,62 +388,91 @@ struct LocalOverlay: View {
 
     // MARK: the brush
 
-    private func brush(_ l: LocalAdjustment, _ i: Int, _ s: CGSize) -> some View {
-        let long = max(s.width, s.height), width = brushSize / 100 * long
-        let shownPoints = live.map { CGPoint(x: $0.x * s.width, y: $0.y * s.height) }
-        return ZStack(alignment: .topLeading) {
-            Color.clear.contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { v in
-                        let p = CGPoint(x: v.location.x / max(s.width, 1), y: v.location.y / max(s.height, 1))
-                        // A point each ~0.3 % of the long edge keeps a stroke's JSON small.
-                        if let last = live.last, hypot((p.x - last.x) * s.width, (p.y - last.y) * s.height) < 0.003 * long { return }
-                        live.append(p)
-                    }
-                    .onEnded { _ in commit(l, i) })
-            if !shownPoints.isEmpty {
-                Path { path in
-                    path.addLines(shownPoints)
-                    if shownPoints.count == 1 { path.addLine(to: shownPoints[0]) }
-                }
-                .stroke((brushErase ? Color.white : Color.labRed).opacity(0.4),
-                        style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
-                .allowsHitTesting(false)
-                Circle().stroke(Color.white, lineWidth: 1.5)
-                    .frame(width: width, height: width)
-                    .position(shownPoints.last!)
-                    .allowsHitTesting(false)
+    /// The stroke under the finger; its width stays the same on the screen, so zoomed in it paints finer.
+    @ViewBuilder private func stroke(_ s: CGSize) -> some View {
+        let width = brushSize / 100 * max(s.width, s.height) / fit.zoom
+        let points = live.map { pt($0.x, $0.y, s) }
+        if let last = points.last {
+            Path { path in
+                path.addLines(points)
+                if points.count == 1 { path.addLine(to: last) }
             }
+            .stroke((brushErase ? Color.white : Color.labRed).opacity(0.4),
+                    style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+            Circle().stroke(Color.white, lineWidth: 1.5)
+                .frame(width: width, height: width)
+                .position(last)
         }
-        .frame(width: s.width, height: s.height)
+    }
+
+    /// A point each point and a half on the screen keeps a stroke's JSON small.
+    private func paint(to p: CGPoint) {
+        let s = fit.rect.size, q = fit.point(p)
+        if let last = live.last, hypot((q.x - last.x) * s.width, (q.y - last.y) * s.height) < 1.5 { return }
+        live.append(q)
     }
 
     private func commit(_ l: LocalAdjustment, _ i: Int) {
         defer { live = [] }
         guard !live.isEmpty else { return }
         let r = { (v: CGFloat) in (Double(v) * 10_000).rounded() / 10_000 }
-        let stroke = BrushStroke(erase: brushErase, radius: brushSize / 200, hardness: brushHardness / 100,
-                                 flow: brushFlow / 100, points: live.flatMap { [r($0.x), r($0.y)] })
-        var q = l
-        var parts = q.mask
-        guard parts.indices.contains(i) else { return }
-        parts[i].strokes.append(stroke)
-        q.mask = parts
-        model.replaceLocal(q)
+        var part = l.mask[i]
+        part.strokes.append(BrushStroke(erase: brushErase, radius: brushSize / 200 / fit.zoom, hardness: brushHardness / 100,
+                                        flow: brushFlow / 100, points: live.flatMap { [r($0.x), r($0.y)] }))
+        replace(l, i, part)
+    }
+
+    private func replace(_ l: LocalAdjustment, _ i: Int, _ part: MaskPart) {
+        var layer = l
+        layer.mask[i] = part
+        model.replaceLocal(layer)
     }
 
     // MARK: handles
 
+    private typealias Grip = (at: CGPoint, filled: Bool, move: (inout MaskPart, Double, Double) -> Void)
+
+    /// The part's handles, in picture fractions, and what dragging each by so much does.
+    private static func grips(_ q: MaskPart) -> [Grip] {
+        switch q.kind {
+        case .linear:
+            return [(CGPoint(x: q.x0, y: q.y0), true, { $0.x0 += $1; $0.y0 += $2 }),
+                    (CGPoint(x: q.x1, y: q.y1), false, { $0.x1 += $1; $0.y1 += $2 })]
+        case .radial:
+            // The size is dragged on the side with room: round a face at the picture's right the handle was off the screen.
+            let sx = q.cx > 0.5 ? -1.0 : 1, sy = q.cy > 0.5 ? -1.0 : 1
+            return [(CGPoint(x: q.cx, y: q.cy), true, { $0.cx += $1; $0.cy += $2 }),
+                    (CGPoint(x: q.cx + sx * q.rx, y: q.cy), false, { q, dx, _ in q.rx = max(q.rx + sx * dx, 0.02) }),
+                    (CGPoint(x: q.cx, y: q.cy + sy * q.ry), false, { q, _, dy in q.ry = max(q.ry + sy * dy, 0.02) })]
+        default:
+            return []
+        }
+    }
+
+    /// The handle under a finger, the nearest within its reach.
+    private func grip(at p: CGPoint, _ q: MaskPart) -> Int? {
+        let r = fit.rect
+        let far = Self.grips(q).map { hypot(r.minX + $0.at.x * r.width - p.x, r.minY + $0.at.y * r.height - p.y) }
+        return far.indices.min { far[$0] < far[$1] }.flatMap { far[$0] <= 25 ? $0 : nil }
+    }
+
+    private func drag(to p: CGPoint, _ l: LocalAdjustment, _ i: Int) {
+        guard let held, l.mask[i].kind == held.part.kind else { return }
+        let s = fit.rect.size
+        var part = held.part
+        Self.grips(part)[held.grip].move(&part, Double((p.x - held.from.x) / max(s.width, 1)), Double((p.y - held.from.y) / max(s.height, 1)))
+        replace(l, i, part)
+    }
+
     private func pt(_ x: Double, _ y: Double, _ s: CGSize) -> CGPoint { CGPoint(x: x * s.width, y: y * s.height) }
 
-    private func linear(_ l: LocalAdjustment, _ i: Int, _ s: CGSize) -> some View {
-        let q = l.mask[i], a = pt(q.x0, q.y0, s), b = pt(q.x1, q.y1, s)
+    private func linear(_ q: MaskPart, _ s: CGSize) -> some View {
+        let a = pt(q.x0, q.y0, s), b = pt(q.x1, q.y1, s)
         return ZStack(alignment: .topLeading) {
             // The two edges of the ramp, square to the line between the handles.
-            ForEach([a, b], id: \.x) { p in edgeLine(through: p, along: CGPoint(x: b.x - a.x, y: b.y - a.y), s) }
+            edgeLine(through: a, along: CGPoint(x: b.x - a.x, y: b.y - a.y), s)
+            edgeLine(through: b, along: CGPoint(x: b.x - a.x, y: b.y - a.y), s)
             Path { $0.move(to: a); $0.addLine(to: b) }.stroke(Color.labRed.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-            handle(at: a, filled: true) { d in moved(l, i, d, s) { q, dx, dy in q.x0 += dx; q.y0 += dy } }
-            handle(at: b, filled: false) { d in moved(l, i, d, s) { q, dx, dy in q.x1 += dx; q.y1 += dy } }
         }
     }
 
@@ -425,44 +481,15 @@ struct LocalOverlay: View {
         return Path { $0.move(to: CGPoint(x: p.x - n.x * r, y: p.y - n.y * r)); $0.addLine(to: CGPoint(x: p.x + n.x * r, y: p.y + n.y * r)) }
             .stroke(Color.white.opacity(0.75), lineWidth: 1)
             .shadow(color: .black.opacity(0.5), radius: 1)
-            .allowsHitTesting(false)
     }
 
-    private func radial(_ l: LocalAdjustment, _ i: Int, _ s: CGSize) -> some View {
-        let q = l.mask[i], c = pt(q.cx, q.cy, s), rx = q.rx * s.width, ry = q.ry * s.height
+    private func radial(_ q: MaskPart, _ s: CGSize) -> some View {
+        let c = pt(q.cx, q.cy, s), rx = q.rx * s.width, ry = q.ry * s.height
         return ZStack(alignment: .topLeading) {
             Ellipse().stroke(Color.white.opacity(0.8), lineWidth: 1.2)
-                .frame(width: 2 * rx, height: 2 * ry).position(c).allowsHitTesting(false)
+                .frame(width: 2 * rx, height: 2 * ry).position(c)
             Ellipse().stroke(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                .frame(width: 2 * rx * (1 - q.feather), height: 2 * ry * (1 - q.feather)).position(c).allowsHitTesting(false)
-            handle(at: c, filled: true) { d in moved(l, i, d, s) { q, dx, dy in q.cx += dx; q.cy += dy } }
-            handle(at: CGPoint(x: c.x + rx, y: c.y), filled: false) { d in moved(l, i, d, s) { q, dx, _ in q.rx = max(q.rx + dx, 0.02) } }
-            handle(at: CGPoint(x: c.x, y: c.y + ry), filled: false) { d in moved(l, i, d, s) { q, _, dy in q.ry = max(q.ry + dy, 0.02) } }
+                .frame(width: 2 * rx * (1 - q.feather), height: 2 * ry * (1 - q.feather)).position(c)
         }
-    }
-
-    private func handle(at p: CGPoint, filled: Bool, drag: @escaping (DragGesture.Value?) -> Void) -> some View {
-        Circle()
-            .fill(filled ? Color.labRed : Color.black.opacity(0.35))
-            .overlay(Circle().stroke(Color.white, lineWidth: 2))
-            .frame(width: 22, height: 22)
-            .contentShape(Circle().inset(by: -14))
-            .position(p)
-            .gesture(DragGesture(minimumDistance: 0).onChanged { drag($0) }.onEnded { _ in drag(nil) })
-    }
-
-    /// A handle dragged: `change` given the part as the drag began and the move in picture fractions.
-    private func moved(_ l: LocalAdjustment, _ i: Int, _ d: DragGesture.Value?, _ s: CGSize,
-                       _ change: (inout MaskPart, Double, Double) -> Void) {
-        guard let d else { start = nil; return }
-        let base = start ?? l.mask[i]
-        if start == nil { start = base }
-        var q = base
-        change(&q, Double(d.translation.width / max(s.width, 1)), Double(d.translation.height / max(s.height, 1)))
-        var layer = l
-        var parts = layer.mask
-        parts[i] = q
-        layer.mask = parts
-        model.replaceLocal(layer)
     }
 }

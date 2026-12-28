@@ -10,6 +10,7 @@ struct SpektraLabApp: App {
 
     init() {
         CrashLog.install()          // first: a crash anywhere after this leaves a note for the next launch
+        GPUWork.watch()
     }
 
     var body: some Scene {
@@ -29,7 +30,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var phase
 
     private var editing: Bool {
-        (model.editingPhotoID != nil || model.openingPreview != nil) && !model.batchExporting
+        model.editingPhotoID != nil && !model.batchExporting
     }
 
     var body: some View {
@@ -41,6 +42,10 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.22), value: model.editingPhotoID)
+        // A long export or import: the screen does not lock over it.
+        .onChange(of: model.exporting || model.batchExporting || model.libraryBusy != nil) { _, busy in
+            UIApplication.shared.isIdleTimerDisabled = busy
+        }
         // A file sent from another app ("Open in Spektra Cam"): imported, then its Inbox copy removed.
         .onOpenURL { url in
             Task {

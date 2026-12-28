@@ -19,6 +19,7 @@ struct PasteGroupsSheet: View {
                                 if on { s.insert(g) } else { s.remove(g) }
                                 if !s.isEmpty { model.clipboardGroups = s }
                             }))
+                            .disabled(model.clipboardGroups == [g])     // a paste writes something
                     }
                 } footer: {
                     Text(String(localized: "粘贴时只写入勾选的部分，其余保持目标照片自己的。片边与日期、水印通常属于单张照片，默认不粘贴。裁剪从不粘贴。"))

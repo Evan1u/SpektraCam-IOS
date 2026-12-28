@@ -89,7 +89,7 @@ struct ParamControl: Identifiable, Sendable {
     let defaultValue: Double
     let group: ParamGroup
     let isToggle: Bool
-    /// A line under a switch saying what it does.
+    /// A line under a control saying what it does.
     let note: String?
 
     var id: String { key }
@@ -121,6 +121,8 @@ enum ParamCatalog {
         ParamControl(.yFilterShift, String(localized: "黄 ↔ 蓝"), -1...1, in: .enlarger),
         ParamControl(.mFilterShift, String(localized: "品红 ↔ 绿"), -1...1, in: .enlarger),
         ParamControl(.preflash, String(localized: "预闪"), 0...0.2, in: .enlarger),
+        ParamControl(.glareAmount, String(localized: "眩光"), 0...30, default: 1, in: .enlarger,
+                     note: String(localized: "相纸表面的反光，像一层薄雾盖在照片上。1.0× 是相纸自己的，很淡。")),
         ParamControl(.densityCurveGamma, String(localized: "密度曲线"), 0.2...1.5, default: 1, in: .enlarger),
 
         ParamControl(.sceneLatitudeActive, String(localized: "场景置位"), in: .placement, toggle: true,
@@ -130,10 +132,9 @@ enum ParamCatalog {
 
         ParamControl(.grainAmount, String(localized: "颗粒"), 0...2, default: 1),
         ParamControl(.grainSoftness, String(localized: "颗粒柔化"), 0...16,
-                     note: String(localized: "颗粒本身的模糊（胶片上的微米），0 是这款胶片自己的颗粒")),
+                     note: String(localized: "颗粒本身的模糊（胶片上的微米），0 是这款胶片自己的颗粒。预览尺寸小，放大或导出后才看得出。")),
         ParamControl(.halationAmount, String(localized: "光晕"), 0...4, default: 1),
         ParamControl(.halationScatter, String(localized: "光晕扩散"), default: 1),
-        ParamControl(.glareAmount, String(localized: "眩光"), 0...3, default: 1),
         ParamControl(.couplersAmount, String(localized: "成色剂"), 0...1.5, default: 1),
 
         ParamControl(.scanFilm, String(localized: "扫描底片"), in: .output, toggle: true,
@@ -141,6 +142,11 @@ enum ParamCatalog {
         ParamControl(.digitalIntermediate, String(localized: "数字中间片"), in: .output, toggle: true,
                      note: String(localized: "像电影后期那样把底片转成平淡的 Log 画面，留给后期调色")),
     ]
+
+    /// On a silver paper the enlarger's two filters are its contrast and no colour (measured: more yellow prints darker and
+    /// softer, more magenta lighter and harder).
+    static let silverTitles = [FilmParam.yFilterShift.key: String(localized: "黄滤镜：硬 ↔ 软"),
+                               FilmParam.mFilterShift.key: String(localized: "品红滤镜：软 ↔ 硬")]
 
     private static let byKey = Dictionary(uniqueKeysWithValues: all.map { ($0.key, $0) })
 

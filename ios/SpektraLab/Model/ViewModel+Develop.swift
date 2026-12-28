@@ -14,9 +14,6 @@ import Observation
 extension ViewModel {
     // MARK: - developing shots as they are taken
 
-
-    static let autoDevelopKey = "SpektraLab.autoDevelop"
-
     /// What these library photos have in Photos: a linked original (a 无胶卷 shot, a photo read in place) and the
     /// print last exported (auto-develop included).
     func photosAssets(of ids: Set<UUID>) -> [String] {
@@ -67,7 +64,7 @@ extension ViewModel {
     /// A film's or a paper's display name (callers pass either: a roll's paper went through here and showed its id).
     func filmName(for stock: String) -> String {
         if stock.isEmpty { return String(localized: "无胶片") }
-        return (films.first { $0.id == stock } ?? papers.first { $0.id == stock })?.name ?? stock
+        return catalog.stock(stock)?.name ?? stock        // held-back stocks too: photos keep them
     }
 
     /// A film's name for a small tile: the maker dropped, two words at most ("Kodak Portra 400" → "Portra 400").
@@ -93,13 +90,11 @@ extension ViewModel {
         let url = libraryRoot.appendingPathComponent("library.json")
         guard let data = try? Data(contentsOf: url) else { return }
         guard let entries = try? JSONDecoder().decode([LibraryManifestEntry].self, from: data) else {
-            // Kept aside before anything saves over it: an unreadable list would otherwise be replaced by an empty one.
-            let aside = libraryRoot.appendingPathComponent("library-unreadable-\(Int(Date().timeIntervalSince1970)).json")
-            try? FileManager.default.copyItem(at: url, to: aside)
-            NSLog("SpektraLab library: library.json unreadable, kept as %@", aside.lastPathComponent)
+            url.keepAside()
             return
         }
-        library = entries.map(libraryPhoto(from:)).sorted { $0.createdAt > $1.createdAt }
+        library = libraryPhotos(from: entries).sorted { $0.createdAt > $1.createdAt }
+        purgeExpiredTrash()
         adoptLegacyImportList()
     }
 
@@ -175,7 +170,22 @@ extension ViewModel {
             saveLibraryManifest()
             UserDefaults.standard.set(true, forKey: shotsMeterKey)
         }
-        let missing = library.filter { $0.capturedAt == nil }
+        // Up to 2.2.4 an imported RAW's size was iOS's reading, for many makers the embedded preview's
+        // (`ExportWriter.pixelSize`): a pair or double exposure was made that small. Read again, once.
+        let sizesKey = "SpektraLab.rawSizesRead"
+        if !UserDefaults.standard.bool(forKey: sizesKey) {
+            var sizes: [UUID: (width: Int, height: Int)] = [:]
+            for p in library where p.isRAW && p.assetID == nil && p.pair == nil && p.double == nil {
+                let url = originalURL(for: p)
+                sizes[p.id] = await Task.detached(priority: .utility) {
+                    (try? Data(contentsOf: url, options: .mappedIfSafe)).flatMap { ExportWriter.pixelSize(of: $0) }
+                }.value
+            }
+            for i in library.indices { if let s = sizes[library[i].id] { (library[i].pixelWidth, library[i].pixelHeight) = s } }
+            saveLibraryManifest()
+            UserDefaults.standard.set(true, forKey: sizesKey)
+        }
+        let missing = library.filter { $0.capturedAt.map { !Self.isPossible($0) } ?? true }
         guard !missing.isEmpty else { return }
         var found: [UUID: Date] = [:]
         for p in missing {
@@ -196,44 +206,64 @@ extension ViewModel {
     nonisolated static func exifDate(_ url: URL) -> Date? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] else { return nil }
+        return exifDate(in: props)
+    }
+
+    nonisolated static func exifDate(in props: [CFString: Any]) -> Date? {
         let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
         let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
-        guard let text = (exif?[kCGImagePropertyExifDateTimeOriginal] ?? tiff?[kCGImagePropertyTIFFDateTime]) as? String else { return nil }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy:MM:dd HH:mm:ss"
-        return f.date(from: text)
+        return [exif?[kCGImagePropertyExifDateTimeOriginal], tiff?[kCGImagePropertyTIFFDateTime]].lazy
+            .compactMap { ($0 as? String).flatMap(f.date(from:)) }.first(where: isPossible)
     }
 
-    /// A manifest row as a wall photo.
-    func libraryPhoto(from entry: LibraryManifestEntry) -> LibraryPhoto {
+    /// A RAW with no date in it (a Leaf's) reads as the year 2106. A day's grace for a camera set to another time zone.
+    nonisolated static func isPossible(_ taken: Date) -> Bool { taken < Date(timeIntervalSinceNow: 86_400) }
+
+    /// Manifest rows as wall photos. Their pictures are opened side by side: one after another took most of the launch of
+    /// a large library.
+    func libraryPhotos(from entries: [LibraryManifestEntry]) -> [LibraryPhoto] {
+        let paths = entries.map { thumbnailURL(for: $0.id).path }
         // A lost thumbnail must not drop the row (the next save would forget the photo): a placeholder stands in.
-        let thumbnail = UIImage(contentsOfFile: thumbnailURL(for: entry.id).path) ?? LibraryThumbnail.placeholder()
-        return LibraryPhoto(id: entry.id,
-                            name: entry.name,
-                            fileName: entry.fileName,
-                            typeIdentifier: entry.typeIdentifier,
-                            pixelWidth: entry.pixelWidth,
-                            pixelHeight: entry.pixelHeight,
-                            sourceAspect: entry.sourceAspect,
-                            createdAt: entry.createdAt,
-                            recipe: entry.recipe,
-                            crop: entry.crop,
-                            pair: entry.pair,
-                            double: entry.double,
-                            favorite: entry.favorite ?? false,
-                            captured: entry.captured ?? false,
-                            frameNumber: entry.frameNumber,
-                            assetID: entry.assetID,
-                            exportedAt: entry.exportedAt,
-                            capturedAt: entry.capturedAt,
-                            importedFrom: entry.importedFrom,
-                            cameraEV: entry.cameraEV,
-                            exportedAssetID: entry.exportedAssetID,
-                            exportedLook: entry.exportedLook,
-                            variantOf: entry.variantOf,
-                            isEdited: entry.isEdited,
-                            thumbnail: thumbnail)
+        var pictures = [UIImage](repeating: LibraryThumbnail.placeholder, count: paths.count)
+        pictures.withUnsafeMutableBufferPointer { buffer in
+            nonisolated(unsafe) let buffer = buffer             // each its own slot
+            DispatchQueue.concurrentPerform(iterations: paths.count) { i in
+                if let picture = UIImage(contentsOfFile: paths[i]) { buffer[i] = picture }
+            }
+        }
+        return zip(entries, pictures).map { Self.libraryPhoto(from: $0, thumbnail: $1) }
+    }
+
+    private static func libraryPhoto(from entry: LibraryManifestEntry, thumbnail: UIImage) -> LibraryPhoto {
+        LibraryPhoto(id: entry.id,
+                     name: entry.name,
+                     fileName: entry.fileName,
+                     typeIdentifier: entry.typeIdentifier,
+                     pixelWidth: entry.pixelWidth,
+                     pixelHeight: entry.pixelHeight,
+                     sourceAspect: entry.sourceAspect,
+                     createdAt: entry.createdAt,
+                     recipe: entry.recipe,
+                     crop: entry.crop,
+                     pair: entry.pair,
+                     double: entry.double,
+                     favorite: entry.favorite ?? false,
+                     rating: min(max(entry.rating ?? 0, 0), 5),
+                     captured: entry.captured ?? false,
+                     frameNumber: entry.frameNumber,
+                     assetID: entry.assetID,
+                     exportedAt: entry.exportedAt,
+                     capturedAt: entry.capturedAt,
+                     importedFrom: entry.importedFrom,
+                     cameraEV: entry.cameraEV,
+                     exportedAssetID: entry.exportedAssetID,
+                     exportedLook: entry.exportedLook,
+                     variantOf: entry.variantOf,
+                     isEdited: entry.isEdited,
+                     thumbnail: thumbnail)
     }
 
     /// A wall photo as its manifest row.
@@ -251,6 +281,7 @@ extension ViewModel {
                              pair: photo.pair,
                              double: photo.double,
                              favorite: photo.favorite ? true : nil,
+                             rating: photo.rating > 0 ? photo.rating : nil,
                              captured: photo.captured ? true : nil,
                              frameNumber: photo.frameNumber,
                              assetID: photo.assetID,
@@ -264,11 +295,39 @@ extension ViewModel {
                              isEdited: photo.isEdited)
     }
 
-    func saveLibraryManifest() {
+    @discardableResult
+    func saveLibraryManifest() -> Bool {
+        store(library.map(Self.manifestEntry), at: libraryRoot.appendingPathComponent("library.json"))
+    }
+
+    /// Writes one of the library's lists. One that does not go through (a full phone) is said once — and at every act it
+    /// stops (`trashPhotos`) — and written again when the app comes back (`sceneBecameActive`).
+    @discardableResult
+    func store(_ list: some Encodable, at url: URL) -> Bool {
         prepareLibraryRoot()
-        let entries = library.map(Self.manifestEntry)
-        guard let data = try? JSONEncoder().encode(entries) else { return }
-        try? data.write(to: libraryRoot.appendingPathComponent("library.json"), options: .atomic)
+        do {
+            try JSONEncoder().encode(list).write(to: url, options: .atomic)
+            unsaved = nil
+            return true
+        } catch {
+            NSLog("SpektraLab library: %@ not saved — %@", url.lastPathComponent, error.localizedDescription)
+            let first = unsaved == nil
+            unsaved = error.localizedDescription
+            if first { sayUnsaved() }
+            return false
+        }
+    }
+
+    /// On whatever page is in front: SwiftUI's alert, on the root, closed the viewer or the sheet over it.
+    func sayUnsaved() {
+        guard let unsaved else { return }
+        let alert = UIAlertController(title: String(localized: "照片库没有存上"),
+                                      message: String(localized: "\(unsaved)\n先不要关掉 App，腾出一些空间再回来，会自动再存一次。"), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "好"), style: .default))
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))      // a page just closing would swallow it
+            if let top = ShareController.top, (top as? UIAlertController)?.title != alert.title { top.present(alert, animated: true) }
+        }
     }
 
     func loadClipboardRecipe() {

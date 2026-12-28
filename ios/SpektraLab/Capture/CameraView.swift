@@ -44,6 +44,8 @@ struct CameraView: View {
     @State var choosingFormat = false
     @State var savingCombo = false
     @State var renaming: SavedRecipe?
+    /// A saved recipe with settings of its own whose ★ was tapped off: asked first (`favouriteButton`).
+    @State var unstarring: SavedRecipe?
     @State var comboName = ""
     @State var ready = false
     @State var problem: String?
@@ -85,11 +87,13 @@ struct CameraView: View {
     /// The controls turned upright for how the phone is held (`LevelMeter.uiTurn`); the layout stays portrait.
     @State var turn: Double = 0
     @State var deletingLast = false
-    /// The newest shot this camera put in the library (a 无胶卷 shot goes to Photos, not here).
     /// The last shot in 底片; nil when the last one was 无胶卷 (it went to Photos only).
     var latestShot: LibraryPhoto? {
-        lastPlain ? nil : model.library.filter(\.captured).max { $0.createdAt < $1.createdAt }
+        lastPlain ? nil : model.library.lazy.filter(\.captured).max { $0.createdAt < $1.createdAt }
     }
+    /// What the corner shows: that shot as the wall has it now. The picture kept from the moment of the shot stayed
+    /// after the photo was deleted on the wall, over a menu that then deleted the one before it.
+    var lastPicture: UIImage? { lastPlain ? last : last.flatMap { _ in latestShot?.thumbnail } }
     @State var lastPlain = false
     /// Single-frame RAW refuses any digital zoom: the sensor stays at 1×, the viewfinder is enlarged instead and the
     /// zoom becomes the shot's crop (`addCapturedShot`) — the stops, drag and pinch work as on the other formats.
@@ -306,7 +310,15 @@ struct CameraView: View {
             let rates = videoSettings.size == .uhd ? status.rates4K : status.rates1080
             if !rates.isEmpty, !rates.contains(videoFPS) { videoFPS = rates.contains(30) ? 30 : rates.last! }
         }
-        .onChange(of: experimental) { _, on in if !on { videoMode = false } }
+        .onChange(of: experimental) { _, on in
+            guard !on else { return }
+            if recordingSince != nil { stopVideo() }
+            videoMode = false
+        }
+        // iOS stops the camera and the encoder of an app that is left: ended here, or the whole recording was lost.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            if recordingSince != nil { stopVideo() }
+        }
         .onGeometryChange(for: Bool.self) { $0.size.width < 420 } action: { narrow = $0 }   // 17 Pro 402, 14 Pro 393, SE 375; Pro Max 440
         .frame(maxWidth: LabLayout.isWide(windowSize.width) ? .infinity : nil)
         .background(Color.black.ignoresSafeArea())
@@ -351,7 +363,11 @@ struct CameraView: View {
             camera.onVideoSample = { recorder.append(video: $0) }
             camera.onAudioSample = { recorder.append(audio: $0) }
             problem = await camera.start()
+            guard !Task.isCancelled else { return }      // left again meanwhile: the level would run on off screen
             ready = problem == nil
+            camera.recentre()
+            aeLocked = false
+            focusPoint = nil
             withAnimation(.easeInOut(duration: 0.55)) { irisOpen = true }
             lens = camera.lenses.first { $0.device.deviceType == .builtInWideAngleCamera }?.id
             // The shared camera may still be on the lens (or the front camera) of the last visit: back to the main one.
@@ -367,23 +383,13 @@ struct CameraView: View {
             }
         }
         .onDisappear { camera.stop(); level.stop(); irisOpen = false }
+        .modifier(CameraInterruptions(session: camera.session, active: active, problem: $problem) { problem = await camera.start() })
         // The Camera Control button (and the volume buttons) is the shutter while this page is up.
         .onCameraCaptureEvent(isEnabled: active) { event in
-            if event.phase == .ended { shoot() }
+            if event.phase == .ended { pressShutter() }
         }
         .sheet(isPresented: $showingSettings) { SettingsView(model: model).statusBarHidden(true) }
         .onReceive(level.$uiTurn) { t in withAnimation(.snappy(duration: 0.3)) { turn = t } }
-        .confirmationDialog(String(localized: "删除刚拍的这张？"), isPresented: $deletingLast, titleVisibility: .visible) {
-            Button(String(localized: "删除"), role: .destructive) {
-                if let latest = latestShot {
-                    model.trashPhotos([latest.id])
-                    last = model.library.filter(\.captured).max { $0.createdAt < $1.createdAt }?.thumbnail
-                    if shot > 0 { shot -= 1 }
-                }
-            }
-        } message: {
-            Text(String(localized: "这张会移到底片的“最近删除”，\(ViewModel.trashKeepDays) 天内可以恢复；已经存进“照片”或冲洗好的成片不受影响。"))
-        }
         .alert(String(localized: "存为组合"), isPresented: $savingCombo) {
             TextField(String(localized: "名称"), text: $comboName)
             Button(String(localized: "保存")) {
@@ -409,13 +415,15 @@ struct CameraView: View {
             if paperPick != nil { paperPick = nil }
         }
         .task(id: filmLook ? "\(roll)|\(rollPaper ?? "")" : "") {      // a new paper is a new look
-            guard filmLook, !noFilm else { finder.setCube(nil, size: 0); return }
+            guard filmLook, !noFilm else { finder.setCube(nil, size: 0); baking = false; return }
             baking = true
             let cube = await model.viewfinderLUT(roll: roll, paper: rollPaper)
+            guard !Task.isCancelled else { return }      // another roll since: a slow old one must not cover the new one's look
             finder.setCube(cube, size: ViewModel.viewfinderLUTSize)
             baking = false
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: shot) { _, _ in haptics }
+        .libraryNote(model)
     }
 
     // MARK: top
@@ -443,7 +451,7 @@ struct CameraView: View {
     var readout: some View {
         HStack(spacing: narrow ? 6 : 10) {
             Text(shutterText(status.shutter))
-            Text("ISO \(Int(status.iso))")
+            if status.iso > 0 { Text("ISO \(Int(status.iso))") }
             if abs(status.bias) >= 0.05 { Text(String(format: "%+.1f", status.bias)) }
         }
         .font(.system(.caption2, design: .monospaced, weight: .semibold))
@@ -459,6 +467,7 @@ struct CameraView: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(String(localized: "点按打开或收起手动调节"))
+        .accessibilityHidden(status.iso <= 0)           // no camera: nothing in it to read
     }
 
     var flashButton: some View {

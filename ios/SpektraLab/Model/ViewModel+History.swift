@@ -99,11 +99,6 @@ extension ViewModel {
     // MARK: - crop and straighten
 
 
-    /// The uncropped photograph for the crop screen.
-    func cropSourceImage() -> UIImage? {
-        originalData.flatMap { LibraryThumbnail.from(data: $0, maxPixel: 1600)?.0 }
-    }
-
     /// Saved on the photo at once (not with the recipe), then the preview is re-exposed.
     func setCrop(_ new: FrameCrop) {
         guard new != crop, !exporting else { return }
@@ -120,19 +115,32 @@ extension ViewModel {
     func setShowingOriginal(_ on: Bool) {
         guard on != showingOriginal, !(on && exporting) else { return }
         NSLog("SpektraLab original: %@", on ? "show" : "hide")
-        // The button lights up even if the original cannot be decoded, so a
-        // failure is not mistaken for a dead button (and is not retried per touch move).
+        // The button lights up at once; the picture follows as soon as the original is decoded.
         showingOriginal = on
-        if on {
-            originalTexture = originalTexture ?? makeOriginalTexture()
-            guard let originalTexture else { statusText = String(localized: "无法读取原图"); return }
-            renderer?.setHDR(nil)          // the original as the camera wrote it, SDR
-            renderer?.setTexture(originalTexture)
-            renderedTexture = originalTexture
-        } else {
+        if !on {
             show(printTexture)
-            renderer?.setHDR(hdrAnswer?.curve?.tables)
+        } else if let originalTexture {
+            showOriginal(originalTexture)
+        } else if !editor.makingOriginal {
+            editor.makingOriginal = true
+            Task { @MainActor in
+                defer { editor.makingOriginal = false }
+                while showingOriginal, originalTexture == nil {
+                    guard let data = originalData, let device = renderer?.device else { return }
+                    let of = sourceGeneration, crop = crop, hint = originalTypeHint
+                    let made = await Self.originalTexture(data, hint: hint, crop: crop, device: device)
+                    guard of == sourceGeneration, crop == self.crop else { continue }       // another photo or cut meanwhile
+                    guard let made else { statusText = String(localized: "无法读取原图"); return }
+                    originalTexture = made
+                }
+                if showingOriginal, let originalTexture { showOriginal(originalTexture) }
+            }
         }
+    }
+
+    private func showOriginal(_ texture: MTLTexture) {
+        renderer?.setTexture(texture, original: true)
+        renderedTexture = texture
     }
 
     /// Re-run only the Layer 2 pass over the cached preview; without one
@@ -150,13 +158,19 @@ extension ViewModel {
                 self.layer2Pending = false
                 let look = self.previewAdjustments
                 let locals = self.recipe.finishLocals
+                let zoomed = self.editor.detail.flatMap { $0.develop == self.editor.develops ? $0 : nil }
                 let frame = try? await Task.detached(priority: .userInitiated) {
                     PreviewFrame(texture: try layer2.texture(source, look, locals: locals), source: source,
-                                 width: source.width, height: source.height, elapsedMs: 0, progressID: "")
+                                 width: source.width, height: source.height, elapsedMs: 0, progressID: "",
+                                 detail: try zoomed?.finished(look, locals, whole: source))
                 }.value
                 // A newer engine render replaced the source meanwhile: its texture wins.
                 if let frame, self.layer2Source === source {
-                    self.show(frame.texture)
+                    if let zoomed, let texture = frame.texture, case .texture(let detail)? = frame.detail {
+                        self.show(texture, detail: .init(texture: detail, rect: zoomed.part.rect, of: ObjectIdentifier(texture)))
+                    } else {
+                        self.show(frame.texture)
+                    }
                 }
             }
             self?.layer2Running = false

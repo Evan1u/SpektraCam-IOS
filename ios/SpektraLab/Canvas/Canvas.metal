@@ -54,30 +54,75 @@ static float tableAt(constant float* t, float x, float lo, float hi) {
 }
 
 /// `rect` = the picture's left, right, bottom, top in normalised device coordinates; outside it, the clear colour.
+/// `part` = the left, top, right, bottom on the picture of `detail`, its zoomed part from the full-size photo, read
+/// there instead: `taps` × `taps` places over the screen's pixel, which covers more than one of its pixels.
 fragment float4 canvasFragment(CanvasVertexOut in [[stage_in]],
                                texture2d<float> picture [[texture(0)]],
                                texture2d<float> second [[texture(1)]],
+                               texture2d<float> detail [[texture(2)]],
                                constant float4& rect [[buffer(0)]],
                                constant CanvasHDR& hdr [[buffer(1)]],
-                               constant float* tables [[buffer(2)]]) {
+                               constant float* tables [[buffer(2)]],
+                               constant float4& part [[buffer(3)]],
+                               constant uint& taps [[buffer(4)]]) {
     float2 p = in.ndc;
     if (p.x < rect.x || p.x > rect.y || p.y < rect.z || p.y > rect.w) discard_fragment();
     float2 uv = float2((p.x - rect.x) / (rect.y - rect.x), (rect.w - p.y) / (rect.w - rect.z));
+    float2 across = float2(dfdx(uv.x), dfdy(uv.y));
     constexpr sampler smooth(filter::linear, address::clamp_to_edge);
-    float3 rgb = picture.sample(smooth, uv).rgb;
+    float3 rgb;
+    if (all(uv >= part.xy) && all(uv < part.zw)) {
+        float3 sum = 0;
+        for (uint j = 0; j < taps; j++) for (uint i = 0; i < taps; i++) {
+            float2 at = uv + across * ((float2(i, j) + 0.5f) / float(taps) - 0.5f);
+            sum += detail.sample(smooth, (at - part.xy) / (part.zw - part.xy), level(0)).rgb;
+        }
+        rgb = sum / float(taps * taps);
+    } else {
+        rgb = picture.sample(smooth, uv, level(0)).rgb;
+    }
     if (hdr.mode < 0.5) return float4(clamp(rgb, 0.0, 1.0), 1);
 
     float3 lin = toLinear(rgb);
     float gain;
     if (hdr.mode > 1.5) {
         // A slide: the gain is the ratio of its two renditions, in `second`.
-        gain = clamp(second.sample(smooth, uv).r, 0.0f, hdr.top);
+        gain = clamp(second.sample(smooth, uv, level(0)).r, 0.0f, hdr.top);
     } else {
         // log2 gain = Ks(L') + κ·clamp(ρ(L'), 0, ρmax)·(log2 Y − L'), L' the local tone (`second`) held within τ.
         float l2y = log2(max(dot(lin, float3(0.2126, 0.7152, 0.0722)), 1e-30));
-        float L = l2y - clamp(l2y - second.sample(smooth, uv).r, -hdr.tau, hdr.tau);
+        float L = l2y - clamp(l2y - second.sample(smooth, uv, level(0)).r, -hdr.tau, hdr.tau);
         float rho = clamp(tableAt(tables + 256, L, hdr.lo, hdr.hi), 0.0f, hdr.rhoMax);
         gain = clamp(tableAt(tables, L, hdr.lo, hdr.hi) + hdr.kappa * rho * (l2y - L), 0.0f, hdr.top);
     }
     return float4(toEncoded(lin * exp2(hdr.weight * gain)), 1);
+}
+
+/// The zoom's plate (`ZoomPlate`) read at one `step`th of its size: each pixel the mean of `step` × `step` of the plate's.
+/// `first`: where the plate's row 0 would be in the buffer, which begins at a page of the file near the rows read.
+struct PlatePart {
+    int first;
+    uint row, x, y, step, width;
+};
+
+/// Linear RGB half floats, as floats for the engine.
+kernel void plateFrame(device const half* plate [[buffer(0)]], device packed_float3* out [[buffer(1)]],
+                       constant PlatePart& p [[buffer(2)]], uint2 gid [[thread_position_in_grid]]) {
+    float3 sum = 0;
+    for (uint j = 0; j < p.step; j++) {
+        device const half* row = plate + (p.first + int(((p.y + gid.y) * p.step + j) * p.row + (p.x + gid.x) * p.step * 3u));
+        for (uint i = 0; i < p.step; i++) sum += float3(row[i * 3u], row[i * 3u + 1u], row[i * 3u + 2u]);
+    }
+    out[gid.y * p.width + gid.x] = packed_float3(sum / float(p.step * p.step));
+}
+
+/// A finished picture, RGBA 16 bits a channel.
+kernel void platePicture(device const ushort* plate [[buffer(0)]], device ushort4* out [[buffer(1)]],
+                         constant PlatePart& p [[buffer(2)]], uint2 gid [[thread_position_in_grid]]) {
+    float3 sum = 0;
+    for (uint j = 0; j < p.step; j++) {
+        device const ushort* row = plate + (p.first + int(((p.y + gid.y) * p.step + j) * p.row + (p.x + gid.x) * p.step * 4u));
+        for (uint i = 0; i < p.step; i++) sum += float3(row[i * 4u], row[i * 4u + 1u], row[i * 4u + 2u]);
+    }
+    out[gid.y * p.width + gid.x] = ushort4(ushort3(sum / float(p.step * p.step) + 0.5f), 65535);
 }

@@ -22,6 +22,9 @@ extension ViewModel {
     var libraryRootURL: URL { libraryRoot }
 
     var libraryRoot: URL {
+        #if DEBUG
+        if let scratch = DebugHooks.scratchLibrary { return scratch }
+        #endif
         let base = FileManager.default.urls(for: .applicationSupportDirectory,
                                             in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -37,16 +40,35 @@ extension ViewModel {
     /// ≤ `longEdge`: the viewer's 按住看原图.
     func originalPreview(for id: UUID, longEdge: CGFloat = 2048) async -> UIImage? {
         guard let photo = library.first(where: { $0.id == id }), let data = try? await originalData(for: photo) else { return nil }
-        let crop = photo.crop
+        let crop = photo.crop, type = photo.typeIdentifier.flatMap(UTType.init)
         return await Task.detached(priority: .userInitiated) { () -> UIImage? in
-            guard let (image, _, _) = LibraryThumbnail.from(data: data, maxPixel: longEdge), let cg = image.cgImage else { return nil }
+            guard let image = Self.originalPicture(data, type, longEdge: longEdge), let cg = image.cgImage else { return nil }
             guard let crop, !crop.isIdentity else { return image }
-            return crop.render(cg, space: cg.colorSpace ?? CGColorSpace(name: CGColorSpace.displayP3)!).map { UIImage(cgImage: $0) } ?? image
+            return GPUWork.run { crop.render(cg, space: cg.colorSpace ?? CGColorSpace(name: CGColorSpace.displayP3)!) }.map { UIImage(cgImage: $0) } ?? image
         }.value
     }
 
+    /// The whole of an original without film: ImageIO's quick picture, or the decoder's of a RAW ImageIO has none of.
+    private nonisolated static func originalPicture(_ data: Data, _ type: UTType?, longEdge: CGFloat) -> UIImage? {
+        let quick = LibraryThumbnail.from(data: data, maxPixel: longEdge)
+        guard type?.conforms(to: .rawImage) == true, LibraryThumbnail.isPoor(quick) else { return quick }
+        return (try? plainPicture(data, maxLongEdge: Int(longEdge), crop: nil, space: Layer2Renderer.previewSpace, typeHint: type))
+            .map { UIImage(cgImage: $0) } ?? quick
+    }
+
+    /// The uncropped photograph for the crop page.
+    func cropSourceImage() async -> UIImage? {
+        guard let data = originalData, let id = editingPhotoID else { return nil }
+        let type = originalTypeHint
+        let image = await Task.detached(priority: .userInitiated) { Self.originalPicture(data, type, longEdge: 1600) }.value
+        return editingPhotoID == id ? image : nil
+    }
+
     /// What the camera recorded in a photo's original (照片信息).
-    struct CaptureInfo: Sendable { var camera, lens, exposure: String?; var date: Date?; var bytes: Int64? }
+    struct CaptureInfo: Sendable {
+        var camera, lens, exposure: String?; var date: Date?; var bytes: Int64?
+        var line = ""            // the date back's data line (`PhotoStamp.line`)
+    }
 
     func captureInfo(for id: UUID) async -> CaptureInfo? {
         guard let photo = library.first(where: { $0.id == id }), let data = try? await originalData(for: photo) else { return nil }
@@ -67,7 +89,7 @@ extension ViewModel {
         var parts: [String] = []
         if let f = exif[kCGImagePropertyExifFNumber] as? Double { parts.append(String(format: "f/%.1f", f)) }
         if let t = exif[kCGImagePropertyExifExposureTime] as? Double, t > 0 {
-            parts.append(t >= 1 ? String(format: "%.1f s", t) : "1/\(Int((1 / t).rounded())) s")
+            parts.append(t >= 0.3 ? String(format: "%.1f s", t) : "1/\(Int((1 / t).rounded())) s")
         }
         if let iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first { parts.append("ISO \(iso)") }
         if let mm = exif[kCGImagePropertyExifFocalLength] as? Double {
@@ -76,10 +98,11 @@ extension ViewModel {
         }
         if let bias = exif[kCGImagePropertyExifExposureBiasValue] as? Double, abs(bias) > 0.01 { parts.append(String(format: "%+.1f EV", bias)) }
         info.exposure = parts.isEmpty ? nil : parts.joined(separator: "  ")
-        if let s = exif[kCGImagePropertyExifDateTimeOriginal] as? String {
-            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy:MM:dd HH:mm:ss"
-            info.date = f.date(from: s)
-        }
+        let eq = exif[kCGImagePropertyExifFocalLenIn35mmFilm] as? Double ?? 0
+        info.line = PhotoStamp.line(shutter: exif[kCGImagePropertyExifExposureTime] as? Double, aperture: exif[kCGImagePropertyExifFNumber] as? Double,
+                                    iso: (exif[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first,
+                                    focal: eq > 0 ? eq : exif[kCGImagePropertyExifFocalLength] as? Double)
+        info.date = exifDate(in: props)
         return info
     }
 
@@ -146,9 +169,9 @@ extension ViewModel {
             return nil
         }
         let resource = PhotoAssets.originalResource(asset)
-        let thumbnail = await PhotoAssets.thumbnail(asset, side: LibraryThumbnail.maxPixel) ?? LibraryThumbnail.placeholder()
+        let made = await PhotoAssets.thumbnail(asset, side: LibraryThumbnail.maxPixel) ?? LibraryThumbnail.placeholder
         let id = UUID()
-        try? LibraryThumbnail.saveJPEG(thumbnail, to: thumbnailURL(for: id))
+        let thumbnail = (try? LibraryThumbnail.saveJPEG(made, to: thumbnailURL(for: id))) ?? made
         let w = max(asset.pixelWidth, 1), h = max(asset.pixelHeight, 1)
         let name = resource.map { ($0.originalFilename as NSString).deletingPathExtension } ?? String(localized: "相册照片")
         let photo = LibraryPhoto(id: id, name: name, fileName: "", typeIdentifier: resource?.uniformTypeIdentifier,
@@ -158,6 +181,7 @@ extension ViewModel {
                                  isEdited: false, thumbnail: thumbnail)
         library.insert(photo, at: 0)
         saveLibraryManifest()
+        if photo.recipe.noFilm != true { queueDevelop(id) }         // 设置 › 新照片 gave it a film
         return id
     }
 
@@ -167,10 +191,7 @@ extension ViewModel {
         guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { return }
         let linked = (library + trash.map(\.photo)).compactMap(\.assetID)
         guard !linked.isEmpty else { return }
-        var alive = Set<String>()
-        PHAsset.fetchAssets(withLocalIdentifiers: linked, options: nil).enumerateObjects { a, _, _ in
-            alive.insert(a.localIdentifier)
-        }
+        let alive = PhotoAssets.existing(linked)
         // In 最近删除 too: restored, such an entry would never open.
         let goneTrash = Set(trash.filter { $0.photo.assetID.map { !alive.contains($0) } ?? false }.map(\.id))
         if !goneTrash.isEmpty { purgeTrash(goneTrash) }
@@ -203,20 +224,27 @@ extension ViewModel {
         UserDefaults.standard.object(forKey: negativeKeepDaysKey) as? Int ?? 7
     }
 
-    /// Shots whose negative may go: taken with SpektraLab's camera, kept as a file here, and already
-    /// exported to Photos — a shot never exported is never removed (it would be gone for good).
+    /// Shots whose negative may go: taken with SpektraLab's camera, kept as a file here, and their print in Photos — a
+    /// shot never exported, or whose print was deleted there since, is never removed (it would be gone for good).
     func expendableNegatives(olderThanDays days: Int?) -> [LibraryPhoto] {
         let cutoff = days.map { Date().addingTimeInterval(-Double($0) * 86_400) }
         // Counted from the export (as Settings says), not the shot; a look changed since its print is kept.
-        return library.filter { p in
+        let exported = library.filter { p in
             guard p.captured, p.assetID == nil, !p.fileName.isEmpty, p.id != editingPhotoID,
                   let exported = p.exportedAt, cutoff.map({ exported < $0 }) ?? true else { return false }
             return p.exportedLook.map { $0 == exportLookKey(recipe: p.recipe, crop: p.crop.flatMap { $0.isIdentity ? nil : $0 }) } ?? true
         }
+        return stillPrinted(exported)
     }
 
+    /// Each size asked once: a shot's file never changes, and the wall's reminder adds them all up at every redraw.
     func negativeBytes(_ photos: [LibraryPhoto]) -> Int64 {
-        photos.reduce(0) { $0 + Int64((try? originalURL(for: $1).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        photos.reduce(0) { sum, photo in
+            let bytes = originalBytes[photo.id]
+                ?? Int64((try? originalURL(for: photo).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            originalBytes[photo.id] = bytes
+            return sum + bytes
+        }
     }
 
     /// Remove expired negatives (on becoming active). Their prints stay in Photos. Shots never

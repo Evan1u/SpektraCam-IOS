@@ -17,10 +17,13 @@ struct FilmGate: Identifiable, Hashable, Sendable {
     var filmWidthMM: Double = 35
     /// Cine gauges, the sprocket panorama and the half-frame pair: picked by hand, never by 自动.
     var manualOnly = false
+    /// The print's pixels over the picture's, its rebate and neighbours included (measured on the engine, 2.5.0 line).
+    var canvasRatio = 1.51
 
     /// Long over short; the engine lays it either way round.
     var aspect: CGFloat { CGFloat(longEdgeMM / shortEdgeMM) }
     var isSquare: Bool { abs(longEdgeMM - shortEdgeMM) < 0.01 }
+    var on120: Bool { id.hasPrefix("120") }
 }
 
 /// The way the strip runs. The frame sent to the engine is cut to this shape before developing, so crop, preview
@@ -58,46 +61,46 @@ enum FilmGateCatalog {
     static let halfPairID = "135_half_pair"
 
     private static func gate(_ id: String, _ title: String, _ detail: String, _ long: Double, _ short: Double,
-                             date: Bool = false, width: Double = 35, manual: Bool = false) -> FilmGate {
+                             date: Bool = false, width: Double = 35, manual: Bool = false, canvas: Double = 1.51) -> FilmGate {
         FilmGate(id: id, title: title, detail: detail, longEdgeMM: long, shortEdgeMM: short, supportsDateBack: date,
-                 filmWidthMM: width, manualOnly: manual)
+                 filmWidthMM: width, manualOnly: manual, canvasRatio: canvas)
     }
 
     /// The engine's gates (sizes from its `overscan.cpp`), as the pickers list them.
     static let gates: [FilmGate] = [
         gate("135", "35 mm", String(localized: "135 · 齿孔 / DX / 片边字"), 36.25, 24.3, date: true),
-        gate("135_half", String(localized: "半格"), String(localized: "135 半格 · 竖构图"), 24, 18, date: true),
-        gate("120_645", "120 / 645", String(localized: "6×4.5 · 片边字 / 日期"), 56, 41.5, date: true, width: 61),
-        gate("120_6x6", "120 / 6×6", String(localized: "6×6 · 片边字 / 日期"), 56, 56, date: true, width: 61),
-        gate("120_6x7", "120 / 6×7", String(localized: "6×7 · 片边字 / 日期"), 69.5, 56, date: true, width: 61),
-        gate("120_6x8", "120 / 6×8", String(localized: "6×8 · 片边字 / 日期"), 76, 56, date: true, width: 61),
-        gate("120_6x9", "120 / 6×9", String(localized: "6×9 · 片边字 / 日期"), 84, 56, date: true, width: 61),
-        gate("135_xpan", "XPan", String(localized: "135 全景 · 无日期后背"), 65, 24),
-        gate("120_6x12", "120 / 6×12", String(localized: "全景 · 无日期后背"), 112, 56, width: 61),
-        gate("120_6x17", "120 / 6×17", String(localized: "全景 · 无日期后背"), 168, 56, width: 61),
-        gate("135_sprocket", String(localized: "齿孔全景"), String(localized: "135 · 连齿孔一起曝光"), 72, 36, manual: true),
-        gate("8_super", "Super 8", String(localized: "8 mm 电影 · 单边齿孔"), 5.79, 4.01, width: 7.976, manual: true),
-        gate("16_super", "Super 16", String(localized: "16 mm 电影 · 单边齿孔"), 12.35, 7.50, width: 15.95, manual: true),
-        gate("35_4perf", String(localized: "35 mm 电影"), String(localized: "4 齿孔 · 电影摄影机画幅"), 24.89, 18.67, manual: true),
-        gate("65_5perf", String(localized: "65 mm 电影"), String(localized: "5 齿孔 · 宽银幕"), 52.63, 23.01, width: 64.97, manual: true),
+        gate("135_half", String(localized: "半格"), String(localized: "135 半格 · 竖构图"), 24, 18, date: true, canvas: 1.53),
+        gate("120_645", "120 / 645", String(localized: "6×4.5 · 片边字 / 日期"), 56, 41.5, date: true, width: 61, canvas: 1.18),
+        gate("120_6x6", "120 / 6×6", String(localized: "6×6 · 片边字 / 日期"), 56, 56, date: true, width: 61, canvas: 1.16),
+        gate("120_6x7", "120 / 6×7", String(localized: "6×7 · 片边字 / 日期"), 69.5, 56, date: true, width: 61, canvas: 1.15),
+        gate("120_6x8", "120 / 6×8", String(localized: "6×8 · 片边字 / 日期"), 76, 56, date: true, width: 61, canvas: 1.14),
+        gate("120_6x9", "120 / 6×9", String(localized: "6×9 · 片边字 / 日期"), 84, 56, date: true, width: 61, canvas: 1.14),
+        gate("135_xpan", "XPan", String(localized: "135 全景 · 无日期后背"), 65, 24, canvas: 1.5),
+        gate("120_6x12", "120 / 6×12", String(localized: "全景 · 无日期后背"), 112, 56, width: 61, canvas: 1.13),
+        gate("120_6x17", "120 / 6×17", String(localized: "全景 · 无日期后背"), 168, 56, width: 61, canvas: 1.12),
+        gate("135_sprocket", String(localized: "齿孔全景"), String(localized: "135 · 连齿孔一起曝光"), 72, 36, manual: true, canvas: 1.0),
+        gate("8_super", "Super 8", String(localized: "8 mm 电影 · 单边齿孔"), 5.79, 4.01, width: 7.976, manual: true, canvas: 1.83),
+        gate("16_super", "Super 16", String(localized: "16 mm 电影 · 单边齿孔"), 12.35, 7.50, width: 15.95, manual: true, canvas: 1.55),
+        gate("35_4perf", String(localized: "35 mm 电影"), String(localized: "4 齿孔 · 电影摄影机画幅"), 24.89, 18.67, manual: true, canvas: 1.43),
+        gate("65_5perf", String(localized: "65 mm 电影"), String(localized: "5 齿孔 · 宽银幕"), 52.63, 23.01, width: 64.97, manual: true, canvas: 1.28),
         // Two 18 × 24 half frames on one 135 strip (engine: 135_half + `overscan_pair`), 37 × 24 so a crop keeps both.
-        gate(halfPairID, String(localized: "半格双拼"), String(localized: "两张半格 · 135 片边"), 37, 24, manual: true),
-        gate("65_15perf", "IMAX", String(localized: "65 mm · 15 齿孔 · 横向走片"), 70.41, 52.63, width: 64.97, manual: true),
+        gate(halfPairID, String(localized: "半格双拼"), String(localized: "两张半格 · 135 片边"), 37, 24, date: true, manual: true),
+        gate("65_15perf", "IMAX", String(localized: "65 mm · 15 齿孔 · 横向走片"), 70.41, 52.63, width: 64.97, manual: true, canvas: 1.25),
     ]
 
     static func gate(id: String) -> FilmGate? { gates.first { $0.id == id } }
 
     /// The gate for a selection; 自动 picks by the photo's shape. Shape alone cannot tell 35 mm from a 120 frame of the
-    /// same proportions, so only shapes that give themselves away are matched — square, the half-frame pair, a
-    /// panorama — and everything else is 35 mm.
-    static func resolve(selection: String, imageAspect: CGFloat?) -> FilmGate {
-        if let chosen = gate(id: selection) { return chosen }
+    /// same proportions, so only shapes that give themselves away are matched — square, a panorama — and everything
+    /// else is 35 mm. The half-frame pair, with its bar down the middle, is only ever a pair's (`pair`).
+    static func resolve(selection: String, imageAspect: CGFloat?, pair: Bool = false) -> FilmGate {
+        if let chosen = gate(id: selection), chosen.id != halfPairID || pair { return chosen }
         let raw = imageAspect.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 1.5
         let shape = Double(max(raw, 1 / raw))          // a portrait photo compared by long / short too
         func distance(_ g: FilmGate) -> Double { abs(log(shape / Double(g.aspect))) }
 
         let standard = gate(id: "135") ?? gates[0]
-        for id in ["120_6x6", halfPairID] {            // the pair is 37:24, 3 % from 3:2: outside a 2 % match
+        for id in pair ? ["120_6x6", halfPairID] : ["120_6x6"] {
             if let g = gate(id: id), distance(g) < 0.02 { return g }
         }
         if let panorama = gates.filter({ $0.aspect >= 1.9 && !$0.manualOnly }).min(by: { distance($0) < distance($1) }),
@@ -117,6 +120,20 @@ enum DateBackStyle: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .lcd: String(localized: "液晶七段")
         case .dots: String(localized: "点阵")
+        }
+    }
+}
+
+/// The order a date is written in (upstream's names; it has no `europe`).
+enum DateBackOrder: String, CaseIterable, Identifiable, Sendable {
+    case japan, us, europe
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .japan: String(localized: "年 月 日")
+        case .us: String(localized: "月 日 年")
+        case .europe: String(localized: "日 月 年")
         }
     }
 }

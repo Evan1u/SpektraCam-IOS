@@ -23,7 +23,7 @@ struct Note: View {
     var body: some View {
         Text(text)
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.labDim)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -37,7 +37,7 @@ struct ToggleRow: View {
         Toggle(isOn: $isOn) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.footnote)
-                if let note { Text(note).font(.caption2).foregroundStyle(.secondary) }
+                if let note { Text(note).font(.caption2).foregroundStyle(Color.labDim) }
             }
         }
         .tint(Color.labRed)
@@ -55,7 +55,9 @@ struct ParamRow: View {
             ToggleRow(title: control.title, note: control.note,
                       isOn: Binding(get: { value.wrappedValue >= 0.5 }, set: { value.wrappedValue = $0 ? 1 : 0 }))
         } else {
-            ParamSlider(control: control, value: value)
+            ParamSlider(control: control, title: (model.isSilverPrint ? ParamCatalog.silverTitles[control.key] : nil) ?? control.title,
+                        value: value)
+            if let note = control.note { Note(note) }
         }
     }
 }
@@ -68,7 +70,7 @@ struct ChipRow: View {
     let pick: (String) -> Void
     var body: some View {
         HStack(spacing: 6) {
-            Text(title).font(.footnote).frame(width: 30, alignment: .leading)
+            Text(title).font(.footnote).lineLimit(1).fixedSize().frame(minWidth: 30, alignment: .leading)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
                     ForEach(options, id: \.0) { value, label in
@@ -82,6 +84,7 @@ struct ChipRow: View {
                                 .background(on ? Color.labCream : Color.white.opacity(0.08), in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
             }
@@ -137,7 +140,7 @@ struct StockPanel: View {
 
     private var stockPanel: some View {
         let stocks = papers ? model.papers : model.filmsFavouritesFirst
-        let selected = papers ? model.printStock : model.recipe.noFilm == true ? "" : model.filmStock
+        let selected = papers ? (model.isPrinted(model.recipe) ? model.printStock : "") : model.recipe.noFilm == true ? "" : model.filmStock
         return VStack(spacing: 6) {
             HStack {
                 if papers && model.isSilverPrint {
@@ -221,12 +224,14 @@ struct DecodeCurvePanel: View {
                     Button { channel = c } label: {
                         Text(c.tab)
                             .font(.system(.caption2, weight: channel == c ? .semibold : .medium))
-                            .foregroundStyle(channel == c ? Color.labCream : Color.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.6)
+                            .foregroundStyle(channel == c ? Color.labCream : Color.labDim)
                             .frame(width: 44, height: 24)
                             .background(channel == c ? Color.white.opacity(0.1) : Color.clear,
                                         in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(channel == c ? .isSelected : [])
                 }
             }
             CurveEditor(curve: Binding(get: { model.sceneCurve[channel] },

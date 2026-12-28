@@ -24,7 +24,7 @@ and traps are upstream's: https://github.com/JamesQiu2005/SpektraLab.
 - Saved data stays readable: library.json, recipes, UserDefaults keys — new fields optional, nothing renamed.
   `ios/Tests/CoreLogic/run.sh` checks the recipe JSON, curves, HDR maths and gates on the Mac.
 - New UI text: `String(localized: "中文")`, then sync `ios/SpektraLab/Localizable.xcstrings` and add en + zh-Hans.
-- Files marked verbatim from upstream (`Adjustments`, `CurveMath`, `Layer2Kernel`, …) are re-copied, not edited.
+- Files marked verbatim from upstream (`Adjustments`, `CurveMath`, `Layer2Kernel`, `RepairPass`, `RepairDetect`, …) are re-copied, not edited.
 - The engine holds one session: anything that renders takes its turn with the editor, exports and the develop
   queue (`ARCHITECTURE.md` §5).
 - Test on a device: `DebugHooks.swift` lists the launch variables (open photos headless and log timings, compare
@@ -32,10 +32,17 @@ and traps are upstream's: https://github.com/JamesQiu2005/SpektraLab.
 
 ## Traps worth knowing
 
-- The engine aborts in any simulator (a texture over a shared buffer); layout can be checked there only with a
-  temporary early return in `metal_gpu.cpp`.
+- The engine renders in the simulator (`tools/engine-ios-gpu.patch`), but buffers there stop near 256 MB: a 48 MP export
+  with 后期 or HDR fails there and has to be tried on a phone, as do speed and memory.
 - `PHPhotoLibrary.performChanges` blocks run on Photos' queue: keep them in nonisolated functions, or Swift's
   executor check crashes the app.
+- A `.sheet(item:)`'s content must take everything from its item: `@State` the body does not read is stale in it.
+- Core Image leaves the last row / column of a picture scaled to a fractional size half transparent (`CIImage.noLonger(than:)`).
 - An off-screen MTKView that keeps drawing blocks the main thread waiting for drawables: pause it.
+- iOS refuses GPU work from the background: off-screen renders, encodes and Core Image draws go through `GPUWork.run { }`.
+- Draw library pictures with `WallPicture` / `photo.picture`, never `photo.thumbnail` itself (its drawn pixels are never freed).
+- A SwiftUI `DragGesture` over a UIKit view with recognizers of its own hears nothing until the finger is up: use a UIKit
+  recognizer there too (`PictureTouch`).
+- A gesture recognizer from SwiftUI hangs on the window's hosting view on iOS 27, not inside the scroll view.
 - In a Debug build a deeply nested SwiftUI view value can overflow the main thread's stack: break big pages into
   `AnyView` pieces.

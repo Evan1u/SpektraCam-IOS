@@ -27,7 +27,8 @@ enum EngineError: LocalizedError {
 }
 
 /// One engine and the one photo open on it. Not an actor: a caller groups `open`, `solve` and `render` into one
-/// uninterrupted job with `perform`, and the C calls are synchronous.
+/// uninterrupted job with `perform`, and the C calls are synchronous. `developPart` alone opens a second session, for the
+/// length of its call.
 final class SpektraEngine: @unchecked Sendable {
     let device: MTLDevice
     let resources: URL
@@ -57,14 +58,42 @@ final class SpektraEngine: @unchecked Sendable {
     /// Runs `job` on the engine's queue. The pool drains metal-cpp's autoreleased objects per job: a full-size
     /// export otherwise keeps them until the main run loop drains.
     func perform<T: Sendable>(_ job: @escaping @Sendable () throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { done in
-            queue.async { autoreleasepool { done.resume(with: Result(catching: job)) } }
+        stopParts()
+        return try await withCheckedThrowingContinuation { done in
+            queue.async { autoreleasepool { done.resume(with: Result { try GPUWork.run(job) }) } }
+        }
+    }
+
+    /// Whether the big planes of the renders that follow go in files, which are not charged to the memory jetsam
+    /// counts (the app's engine patch, `SPEKTRALAB_POOL_FILES`). They stay in the pool until `trimPool`.
+    var planesInFiles = false {
+        didSet {
+            if planesInFiles { setenv("SPEKTRALAB_POOL_FILES", "1", 1) } else { unsetenv("SPEKTRALAB_POOL_FILES") }
         }
     }
 
     /// Frees pooled GPU buffers nothing holds (`spk_trim_pool`); results and the open session are kept.
     @discardableResult
     func trimPool(keepBytes: Int = 0) -> Int { Int(spk_trim_pool(engine, keepBytes)) }
+
+    /// What the engine holds: the pool, the planes in files and the rest, in MB (DEBUG logs).
+    func memoryReport() -> String {
+        guard let text = spk_memory_report(engine), let root = try? JSONSerialization.jsonObject(with: Data(bytes: text, count: strlen(text))) as? [String: Any],
+              let pool = root["pool"] as? [String: Any], let kept = root["persistent"] as? [String: Any] else { return "no report" }
+        func mb(_ d: [String: Any], _ key: String) -> Int { Int((d[key] as? Double ?? 0) / 1_048_576) }
+        return "pool \(mb(pool, "total_bytes")) MB in \(Int(pool["buffers"] as? Double ?? 0)), frame high water \(mb(pool, "frame_high_water_bytes")); "
+            + "kept \(mb(kept, "bytes")) MB, of it in files \(mb(kept, "file_backed_bytes")), source \(mb(kept, "source_bytes")), negatives \(mb(kept, "cached_negative_bytes"))"
+    }
+
+    /// The last render's slowest nodes, in ms (DEBUG logs; empty unless `SPEKTRALAB_NODE_TIMINGS` is set at launch).
+    func nodeTimings(_ count: Int = 12) -> String {
+        guard let session else { return "" }
+        var reply: UnsafeMutablePointer<CChar>?
+        guard spk_progress(session, nil, &reply) == 0, let text = take(reply),
+              let root = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              let nodes = root["node_times"] as? [String: Double] else { return "" }
+        return nodes.sorted { $0.value > $1.value }.prefix(count).map { "\($0.key) \(Int($0.value))" }.joined(separator: ", ")
+    }
 
     // MARK: - the open photo
 
@@ -102,11 +131,16 @@ final class SpektraEngine: @unchecked Sendable {
     /// Solves the print; with `placement` (自动置位), then places the scene in the film's latitude with the engine's
     /// own fit (`spk_scene_latitude`) and solves again.
     func solve(placement: Bool) throws {
+        placed = [:]
         try solve()
         guard placement, let fit = try latitudeFit() else { return }
+        placed = fit
         try setParams(fit)
         try solve()
     }
+
+    /// The fit the open photo is placed by; empty: none.
+    private var placed: [String: ParamValue] = [:]
 
     /// The engine's Scene Latitude fit as the delta that commits it; nil when it has none.
     private func latitudeFit() throws -> [String: ParamValue]? {
@@ -133,14 +167,143 @@ final class SpektraEngine: @unchecked Sendable {
         return text
     }
 
+    /// Where the pictures lie on the film edge's print as last rendered: four corners each, 0…1 of the print from its
+    /// top left. None without the film edge.
+    func gates() throws -> [[CGPoint]] {
+        let session = try open()
+        var reply: UnsafeMutablePointer<CChar>?
+        try check(spk_overscan_geometry(session, &reply))
+        guard let text = take(reply), let answer = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { throw failure() }
+        return (answer["gates"] as? [[Double]] ?? []).filter { $0.count == 8 }.map { q in
+            stride(from: 0, to: 8, by: 2).map { CGPoint(x: q[$0], y: q[$0 + 1]) }
+        }
+    }
+
+    // MARK: - a part of the frame
+
+    private let partLock = NSLock()
+    /// The jobs asked of the engine, and the session a part is being developed on, for `spk_cancel` from another thread.
+    private var jobs = 0
+    private var partSession: OpaquePointer?
+
+    /// A part gives way to every other job: the one being developed stops, one still waiting never starts.
+    func stopParts() {
+        partLock.withLock {
+            jobs += 1
+            if let partSession { spk_cancel(partSession, nil) }
+        }
+    }
+
+    /// Develops a part of a frame at its full size as the open photo was last developed, on a session of its own: the
+    /// open one stays as it is. `keep`: the part, in the frame's pixels; nil: all of it, for a look that reads the whole
+    /// frame. `pixels` hands over the rectangle the engine asks for (RGB floats, tightly packed, on its device). `rows`:
+    /// the result as a source for 后期, else a texture.
+    /// Nil: this look cannot be developed in parts. Throws `CancellationError` when another job stopped it.
+    func developPart(of frame: (width: Int, height: Int), keep: PixelBox?, params delta: [String: ParamValue], rows: Bool,
+                     pixels: @escaping @Sendable (PixelBox) throws -> MTLBuffer) async throws -> EnginePart? {
+        let turn = partLock.withLock { jobs }
+        return try await withCheckedThrowingContinuation { done in
+            queue.async {
+                autoreleasepool {
+                    done.resume(with: Result {
+                        try GPUWork.run { try self.part(of: frame, keep: keep, params: delta, rows: rows, turn: turn, pixels: pixels) }
+                    })
+                }
+            }
+        }
+    }
+
+    private func part(of frame: (width: Int, height: Int), keep: PixelBox?, params delta: [String: ParamValue], rows: Bool,
+                      turn: Int, pixels: (PixelBox) throws -> MTLBuffer) throws -> EnginePart? {
+        func goOn(_ session: OpaquePointer? = nil) throws {
+            try partLock.withLock {
+                guard jobs == turn else { throw CancellationError() }
+                partSession = session
+            }
+        }
+        try goOn()
+        let wire = try json(settled(delta))
+        var box = PixelBox(x: 0, y: 0, width: frame.width, height: frame.height), region = spk_region()
+        if let keep {
+            // The rectangle the part's blurs reach for, asked of a session of a few pixels: a refusal costs nothing.
+            guard let few = device.makeBuffer(length: 16 * 16 * 12, options: .storageModeShared) else { throw failure() }
+            let planner = try open(few, width: 16, height: 16, wire: wire)
+            defer { spk_session_release(planner) }
+            (region.keep_x, region.keep_y) = (UInt32(keep.x), UInt32(keep.y))
+            (region.keep_width, region.keep_height) = (UInt32(keep.width), UInt32(keep.height))
+            region.seed = 1                     // one grain for every part of the picture
+            let status = spk_region_plan(planner, UInt32(frame.width), UInt32(frame.height), &region, nil)
+            guard status == 0 else {
+                if String(cString: spk_last_error(engine)).hasPrefix("region: ") { return nil }
+                throw failure(status)
+            }
+            box = PixelBox(x: Int(region.x), y: Int(region.y), width: Int(region.width), height: Int(region.height))
+        }
+        let edge = delta["overscan_active"] == .bool(true)
+        let memory = ExportMemory.now(original: box.width * box.height, print: box.width * box.height * (edge ? 3 : 2) / 2,
+                                      filmEdge: edge, keepInMemory: true)
+        guard memory.share >= 1 else { throw EngineError.failed(status: -3, message: "no memory for \(box.width) x \(box.height)") }
+        let session = try open(pixels(box), width: box.width, height: box.height, wire: wire)
+        defer {
+            partLock.withLock { partSession = nil }
+            spk_session_release(session)
+            planesInFiles = false
+            trimPool(keepBytes: 256 << 20)
+        }
+        planesInFiles = memory.files
+        if keep != nil { try check(spk_set_region(session, &region)) }
+        try goOn(session)
+        var result = spk_result()
+        let status = spk_render(session, "full", &result)
+        if Int(status) == Int(SPK_ERR_CANCELLED) { throw CancellationError() }
+        try check(status)
+        let ms = result.elapsed_ms
+        guard let picture = try rows ? .rows(source(&result)) : texture(&result).map(EnginePart.Picture.texture) else {
+            throw EngineError.failed(status: -5, message: "the part came back without a picture")
+        }
+        return EnginePart(picture: picture, developed: box.width * box.height, elapsedMs: ms)
+    }
+
+    /// `delta` with what the open photo's develop worked out from its whole frame set as parameters — the metered
+    /// exposure, 自动置位's fit: a part of the frame cannot work them out.
+    private func settled(_ delta: [String: ParamValue]) -> [String: ParamValue] {
+        var d = delta.merging(placed) { $1 }
+        var reply: UnsafeMutablePointer<CChar>?
+        guard d["auto_exposure"] == .bool(true), let session, spk_progress(session, nil, &reply) == 0, let text = take(reply),
+              let last = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              let ev = last["auto_exposure_ev"] as? Double else { return d }
+        let key = FilmParam.exposureCompensation.key
+        d["auto_exposure"] = .bool(false)
+        d[key] = .number((d[key]?.doubleValue ?? 0) + ev)
+        return d
+    }
+
+    private func open(_ pixels: MTLBuffer, width: Int, height: Int, wire: String) throws -> OpaquePointer {
+        var image = spk_device_image(buffer: Unmanaged.passUnretained(pixels).toOpaque(), width: UInt32(width), height: UInt32(height), channels: 3)
+        guard let session = spk_open_device(engine, &image, wire, nil) else { throw failure() }
+        return session
+    }
+
+    /// The result's rows, copied and tightly packed; the result is freed.
+    private func source(_ result: inout spk_result) throws -> Layer2Source {
+        defer { spk_result_free(&result) }
+        let (width, height) = (Int(result.width), Int(result.height))
+        guard let rows = result.rgba16, let out = device.makeBuffer(length: width * height * 8, options: .storageModeShared) else {
+            throw EngineError.failed(status: -3, message: "no memory for the part's rows")
+        }
+        for y in 0..<height {
+            (out.contents() + y * width * 8).copyMemory(from: rows + y * Int(result.row_stride_px) * 4, byteCount: width * 8)
+        }
+        return Layer2Source(buffer: out, width: width, height: height)
+    }
+
     // MARK: - rendering
 
     /// Renders a tier ("live", "preview", "full") into a texture the caller owns. `reprint` reuses the cached
     /// negative and reruns only the print.
     func render(tier: String = "live", reprint: Bool = true) throws -> RenderResult {
         var result = try run(tier: tier, reprint: reprint)
-        // The texture came back +1 and is ours now; freeing the result as well would free it twice.
-        let texture = result.texture.map { Unmanaged<MTLTexture>.fromOpaque($0).takeRetainedValue() }
+        let texture = texture(&result)
         let id = withUnsafeBytes(of: &result.progress_id) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
         return RenderResult(texture: texture, width: Int(result.width), height: Int(result.height),
                             elapsedMs: result.elapsed_ms, progressID: id)
@@ -156,6 +319,28 @@ final class SpektraEngine: @unchecked Sendable {
         }
         return RenderedBitmap(cgImage: image, width: image.width, height: image.height, elapsedMs: rows.result.elapsed_ms)
     }
+
+    /// The result's texture, the caller's from now on.
+    private func texture(_ result: inout spk_result) -> MTLTexture? {
+        #if targetEnvironment(simulator)
+        defer { spk_result_free(&result) }
+        return simulatorTexture(result)             // no texture over a shared buffer there (engine patch)
+        #else
+        // It came back +1; freeing the result as well would free it twice.
+        return result.texture.map { Unmanaged<MTLTexture>.fromOpaque($0).takeRetainedValue() }
+        #endif
+    }
+
+    #if targetEnvironment(simulator)
+    private func simulatorTexture(_ result: spk_result) -> MTLTexture? {
+        let shape = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Unorm, width: Int(result.width),
+                                                             height: Int(result.height), mipmapped: false)
+        guard let rows = result.rgba16, let texture = MTLCreateSystemDefaultDevice()?.makeTexture(descriptor: shape) else { return nil }
+        texture.replace(region: MTLRegionMake2D(0, 0, shape.width, shape.height), mipmapLevel: 0, withBytes: rows,
+                        bytesPerRow: Int(result.row_stride_px) * 8)
+        return texture
+    }
+    #endif
 
     private func run(tier: String, reprint: Bool) throws -> spk_result {
         let session = try open()
@@ -227,6 +412,15 @@ struct EnginePixels {
     let data: UnsafePointer<Float>
     let width: Int
     let height: Int
+}
+
+/// A part as `developPart` returns it.
+struct EnginePart: @unchecked Sendable {
+    enum Picture: @unchecked Sendable { case rows(Layer2Source), texture(MTLTexture) }
+    let picture: Picture
+    /// The pixels developed for it, those its blurs reach for included.
+    let developed: Int
+    let elapsedMs: Double
 }
 
 struct RenderResult: @unchecked Sendable {

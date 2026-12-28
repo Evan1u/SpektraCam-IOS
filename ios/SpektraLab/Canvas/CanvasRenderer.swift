@@ -17,12 +17,31 @@ final class CanvasRenderer {
     private let log2YPipeline: MTLComputePipelineState
 
     private(set) var texture: MTLTexture?
-    private var zoom: CGFloat = 1
-    private var pan = CGPoint.zero          // in view points
-    private var viewSize = CGSize(width: 2, height: 3)
+    private var isOriginal = false
+    private var fit = PictureFit(picture: .zero, view: CGSize(width: 2, height: 3))
 
     /// Asks the view for a picture (set by `MetalCanvas`): it draws only when told.
     var redraw: (() -> Void)?
+
+    // MARK: the zoom's detail
+
+    /// A part of the picture from the full-size photo, laid over it: where it is (0…1), and the texture it is a part of —
+    /// over any other (a newer develop, the original held up) it is not drawn.
+    struct Detail {
+        let texture: MTLTexture
+        let rect: CGRect
+        let of: ObjectIdentifier
+    }
+    private(set) var detail: Detail?
+    private var look: CanvasLook?
+    /// Told what is in view whenever that changes (`ViewModel.lookedAt`).
+    var looked: ((CanvasLook) -> Void)?
+
+    func setDetail(_ detail: Detail?) {
+        guard detail != nil || self.detail != nil else { return }
+        self.detail = detail
+        redraw?()
+    }
 
     // MARK: Enable HDR
 
@@ -30,7 +49,7 @@ final class CanvasRenderer {
     private(set) var hdr: HDRGrainGain.Tables?
     /// The local tone L (log2 Y under a Gaussian) of the current texture, made when either changes.
     private var localTone: MTLTexture?
-    private var localToneOf: ObjectIdentifier?
+    private var localToneOf: MTLTexture?
     /// A slide's gain (log2, r32Float, the preview's size) and its top: drawn instead of the curve while set.
     private var slideGain: MTLTexture?
     private var slideTop = 1.0
@@ -59,13 +78,22 @@ final class CanvasRenderer {
         self.log2YPipeline = log2YPipeline
     }
 
-    func setTexture(_ texture: MTLTexture?) { self.texture = texture }
+    /// `original`: the imported photograph held up, as the camera wrote it: no HDR of the film's over it.
+    func setTexture(_ texture: MTLTexture?, original: Bool = false) {
+        self.texture = texture
+        isOriginal = original
+    }
 
-    /// Zoom 1…4 about the centre, `pan` in view points.
-    func setViewport(zoom: CGFloat, pan: CGPoint, size: CGSize) {
-        self.zoom = min(max(zoom, 1), 4)
-        self.pan = pan
-        if size.width > 0, size.height > 0 { viewSize = size }
+    /// `pan` in view points.
+    func setViewport(zoom: CGFloat, pan: CGSize) {
+        fit.zoom = zoom
+        fit.pan = pan
+    }
+
+    /// Back in the app: a frame made as it was left, or its local tone, may have been refused by the system.
+    func drawAgain() {
+        localToneOf = nil
+        redraw?()
     }
 
     func setSlideGain(_ texture: MTLTexture?, top: Double) {
@@ -80,22 +108,6 @@ final class CanvasRenderer {
         hdr = tables
         if tables == nil { localTone = nil; localToneOf = nil }
         redraw?()
-    }
-
-    /// Where the picture lies in normalised device coordinates (−1…1 each way): left, right, bottom, top. Fitted
-    /// inside the view, scaled by the zoom, and moved by the pan only as far as keeps the picture over every edge.
-    private func pictureRect(_ picture: MTLTexture) -> SIMD4<Float> {
-        let pictureAspect = CGFloat(picture.width) / CGFloat(picture.height)
-        let viewAspect = viewSize.width / viewSize.height
-        var halfW: CGFloat = pictureAspect > viewAspect ? 1 : pictureAspect / viewAspect
-        var halfH: CGFloat = pictureAspect > viewAspect ? viewAspect / pictureAspect : 1
-        halfW *= zoom
-        halfH *= zoom
-        // How far the picture may move: only as far as it is larger than the view (none while it fits).
-        let roomX = max(0, halfW - 1), roomY = max(0, halfH - 1)
-        let x = min(max(pan.x * 2 / viewSize.width, -roomX), roomX)
-        let y = min(max(-pan.y * 2 / viewSize.height, -roomY), roomY)
-        return SIMD4(Float(x - halfW), Float(x + halfW), Float(y - halfH), Float(y + halfH))
     }
 
     private func makeLocalTone(for source: MTLTexture) {
@@ -117,25 +129,33 @@ final class CanvasRenderer {
             .encode(commandBuffer: commands, sourceTexture: raw, destinationTexture: blurred)
         commands.commit()        // ahead of the frame's own buffer, which reads it
         localTone = blurred
-        localToneOf = ObjectIdentifier(source)
+        localToneOf = source
     }
 
     func draw(in view: MTKView) {
         guard let texture, let drawable = view.currentDrawable, let pass = view.currentRenderPassDescriptor,
               let commands = queue.makeCommandBuffer(),
               let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
-        if view.bounds.width > 0, view.bounds.height > 0 { viewSize = view.bounds.size }
-        var rect = pictureRect(texture)
+        if view.bounds.width > 0, view.bounds.height > 0 { fit.view = view.bounds.size }
+        fit.picture = CGSize(width: texture.width, height: texture.height)
+        let place = fit.rect
+        // Left, right, bottom, top in normalised device coordinates (−1…1 each way).
+        var rect = SIMD4(Float(place.minX / fit.view.width * 2 - 1), Float(place.maxX / fit.view.width * 2 - 1),
+                         Float(1 - place.maxY / fit.view.height * 2), Float(1 - place.minY / fit.view.height * 2))
+        let now = CanvasLook(part: fit.visible, pixels: place.width * view.drawableSize.width / fit.view.width, of: ObjectIdentifier(texture))
+        if now != look { look = now; looked?(now) }
         // HDR: x = lo, hi, top, κ, ρmax, τ, the screen's share of the headroom, mode (0 off, 1 curve, 2 slide).
         var hdrParams = SIMD8<Float>(repeating: 0)
         var tables = [Float](repeating: 0, count: 512)
         let screen = log2(max(Double(view.window?.screen.potentialEDRHeadroom ?? 1), 1))
-        if let slideGain {
+        if isOriginal {
+            encoder.setFragmentTexture(texture, index: 1)
+        } else if let slideGain {
             let top = log2(max(slideTop, 1.0001))
             hdrParams = SIMD8(0, 0, Float(top), 0, 0, 0, Float(min(1, screen / top)), 2)
             encoder.setFragmentTexture(slideGain, index: 1)
         } else if let hdr {
-            if localToneOf != ObjectIdentifier(texture) { makeLocalTone(for: texture) }
+            if localToneOf !== texture { makeLocalTone(for: texture) }
             hdrParams = SIMD8(Float(hdr.lo), Float(hdr.hi), Float(hdr.top), Float(hdr.kappa), Float(hdr.rhoMax),
                               Float(hdr.tau), Float(min(1, screen / max(hdr.top, 1e-6))), localTone == nil ? 0 : 1)
             encoder.setFragmentTexture(localTone ?? texture, index: 1)
@@ -144,6 +164,17 @@ final class CanvasRenderer {
         } else {
             encoder.setFragmentTexture(texture, index: 1)
         }
+        // The detail's left, top, right, bottom on the picture, and how many of its pixels a screen's covers each way.
+        var part = SIMD4<Float>(repeating: 0), taps: UInt32 = 1
+        if let detail, detail.of == ObjectIdentifier(texture) {
+            part = SIMD4(Float(detail.rect.minX), Float(detail.rect.minY), Float(detail.rect.maxX), Float(detail.rect.maxY))
+            taps = UInt32(min(max((CGFloat(detail.texture.width) / detail.rect.width / now.pixels / 2).rounded(.up), 1), 4))
+            encoder.setFragmentTexture(detail.texture, index: 2)
+        } else {
+            encoder.setFragmentTexture(texture, index: 2)
+        }
+        encoder.setFragmentBytes(&part, length: MemoryLayout<SIMD4<Float>>.size, index: 3)
+        encoder.setFragmentBytes(&taps, length: MemoryLayout<UInt32>.size, index: 4)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(texture, index: 0)
         encoder.setFragmentBytes(&rect, length: MemoryLayout<SIMD4<Float>>.size, index: 0)

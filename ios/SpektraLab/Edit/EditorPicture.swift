@@ -12,15 +12,6 @@ extension EditorView {
 
     var picture: some View {
         ZStack {
-            // Opening: the photo's kept develop at once, until the engine has it (then the canvas, the same picture).
-            if let opening = model.openingPreview {
-                Color.black
-                Image(uiImage: opening).resizable().scaledToFit()
-                    .overlay(alignment: .bottom) {
-                        ProgressView().controlSize(.small).tint(Color.labCream).padding(.bottom, 14)
-                    }
-                    .zIndex(2)
-            }
             if model.editor.pictureSize != nil {
                 GeometryReader { proxy in
                     // Its own view: only it reads the texture, so a render redraws the canvas, not this page.
@@ -28,34 +19,34 @@ extension EditorView {
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
                         .overlay {
-                            // 白平衡's eyedropper: the tap's place on the picture (aspect-fit, unzoomed while picking).
-                            if model.pickingNeutral || model.pickingRepair, let t = model.editor.pictureSize {
+                            // 白平衡's eyedropper: the tap's place on the picture, zoomed in or not.
+                            if model.pickingNeutral, let t = model.editor.pictureSize {
                                 Color.white.opacity(0.001)
                                     .contentShape(Rectangle())
                                     .onTapGesture(coordinateSpace: .local) { p in
-                                        let area = proxy.size
-                                        let k = min(area.width / CGFloat(t.width), area.height / CGFloat(t.height))
-                                        let w = CGFloat(t.width) * k, h = CGFloat(t.height) * k
-                                        let at = CGPoint(x: (p.x - (area.width - w) / 2) / w, y: (p.y - (area.height - h) / 2) / h)
-                                        if model.pickingRepair { model.addRepair(at: at) } else { model.pickNeutral(at: at) }
+                                        model.pickNeutral(at: PictureFit(picture: t, view: proxy.size, zoom: zoom, pan: pan).point(p))
                                     }
                                     .overlay(alignment: .top) {
                                         Label(String(localized: "点一块应该是灰色或白色的地方"), systemImage: "eyedropper")
                                             .font(.footnote.weight(.semibold))
                                             .padding(.horizontal, 12).frame(height: 32)
-                                            .labGlass(in: Capsule())
+                                            .labGlassNote(in: Capsule())
                                             .padding(.top, 10)
                                             .allowsHitTesting(false)
                                     }
                             }
                         }
                         .overlay {
-                            if let marks = model.editor.watermarks, zoom <= 1, !model.showingOriginal,
-                               let t = model.editor.pictureSize {
+                            if model.pickingRepair, let t = model.editor.pictureSize {
+                                RepairOverlay(model: model, fit: PictureFit(picture: t, view: proxy.size, zoom: zoom, pan: pan))
+                            }
+                        }
+                        .overlay {
+                            if let marks = model.editor.watermarks, !model.showingOriginal, let t = model.editor.pictureSize {
                                 // 底片 marks are in the developed picture itself; drawn here only while being moved.
                                 WatermarkOverlay(placements: editingMarks || model.editor.noFilm ? marks : marks.filter { !$0.onFilm },
                                                  shelf: model.watermarkShelf,
-                                                 picture: CGSize(width: t.width, height: t.height), area: proxy.size,
+                                                 fit: PictureFit(picture: t, view: proxy.size, zoom: zoom, pan: pan),
                                                  edit: editingMarks ? { p in
                                                      model.edit { r in
                                                          var list = r.watermarks ?? []
@@ -66,42 +57,28 @@ extension EditorView {
                             }
                         }
                         .overlay {
-                            if editingLocal, zoom <= 1, !model.showingOriginal, let t = model.editor.pictureSize {
-                                LocalOverlay(model: model, picture: CGSize(width: t.width, height: t.height), area: proxy.size)
+                            if editingLocal, !model.showingOriginal, let t = model.editor.pictureSize {
+                                LocalOverlay(model: model, fit: PictureFit(picture: t, view: proxy.size, zoom: zoom, pan: pan))
                             }
                         }
-                        // With the 水印 or 局部 tool open its handles take the fingers: the picture's zoom and hold stand down.
-                        .simultaneousGesture(imageGestures, including: handlesOnPicture ? .subviews : .all)
-                        .simultaneousGesture(pictureTapGesture)
-                        .simultaneousGesture(compareGesture, including: handlesOnPicture ? .subviews : .all)
-                        .onChange(of: comparing) { _, on in
-                            if !on { compareEndedAt = Date() }
-                            model.setShowingOriginal(on)
-                        }
-                        .onChange(of: model.pickingNeutral || model.pickingRepair) { _, on in
-                            if on { zoom = 1; savedZoom = 1; pan = .zero; savedPan = .zero }
+                        .modifier(touches(in: proxy.size))
+                        // Another room for the picture (immersive, a turned window): the fingers go on from what it shows.
+                        .onChange(of: proxy.size) { _, size in
+                            pan = held(pan, zoom: zoom, in: size)
+                            fingers = PictureFingers(zoom: zoom, pan: pan)
                         }
                 }
             } else {
                 emptyState
             }
 
-            // Zoomed in: the canvas is the preview develop (Settings › 预览尺寸), soft past 1×; the export is full size.
-            // At the top: at the bottom the 原图 button and undo / redo covered it. Under the histogram when it is on.
-            // Small, see-through, gone after 3 s and not repeated for the photo (the owner: it was in the way).
-            if zoomHint, !immersive, model.editor.pictureSize != nil {
-                VStack {
-                    Text(String(localized: "预览图放大略模糊，导出是全尺寸"))
-                        .font(.system(.caption2, weight: .medium)).foregroundStyle(Color.labCream.opacity(0.8))
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Color.black.opacity(0.35), in: Capsule())
-                        .padding(.top, showHistogram && model.histogram != nil ? 86 : 10)
-                        .padding(.horizontal, 12)
-                    Spacer()
-                }
-                .allowsHitTesting(false)
-                .transition(.opacity)
+            // Under the histogram when it is on; the 原图 button and undo / redo have the bottom.
+            VStack {
+                DetailNote(model: model)
+                    .padding(.top, showHistogram && model.histogram != nil ? 86 : 10)
+                Spacer()
             }
+            .allowsHitTesting(false)
 
             // ⋯ › 直方图: over the picture's top-left corner, out of the way of the 原图 button.
             if showHistogram, let h = model.histogram, !immersive {
@@ -127,7 +104,7 @@ extension EditorView {
                         FilmCardText(model: model)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
-                        .labGlass(in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .labGlassNote(in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                         .allowsHitTesting(false)
                         }
                         Spacer()
@@ -138,13 +115,15 @@ extension EditorView {
                                 .foregroundStyle(model.showingOriginal ? Color.black : Color.labCream)
                                 .padding(.horizontal, 10)
                                 .frame(height: 30)
-                                .background(model.showingOriginal ? Color.labCream : .clear, in: Capsule())
+                                .background(model.showingOriginal ? Color.labCream : Color.labInk.opacity(0.72), in: Capsule())
                                 .labGlassInteractive(!model.showingOriginal, in: Capsule())
                                 .fixedSize()
                                 .contentShape(Capsule())
                                 .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity,
                                                     perform: {}, onPressingChanged: { model.setShowingOriginal($0) })
                                 .accessibilityLabel(String(localized: "按住看原图"))
+                                .accessibilityAddTraits(model.showingOriginal ? [.isButton, .isSelected] : .isButton)
+                                .accessibilityAction { model.setShowingOriginal(!model.showingOriginal) }      // VoiceOver cannot hold
                                 .transition(.opacity)
                         }
                     }
@@ -154,80 +133,77 @@ extension EditorView {
                 .transition(.opacity)
             }
 
-            BusyBadge(model: model)
+            BusyBadge(model: model, reading: openingCrop)
                 .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.labInk)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.editor.room = $0 }
+        .onDisappear { model.editor.room = nil }
     }
 
-    func barButton(_ symbol: String, label: String, enabled: Bool = true,
-                           action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(.subheadline, weight: .semibold))
-                .foregroundStyle(Color.labCream.opacity(enabled ? 1 : 0.3))
-                .frame(width: 38, height: 40)
+    /// The picture's own touches. A watermark being placed takes every finger; 局部's handles one, 修复 one and the taps, the
+    /// eyedropper the taps.
+    private func touches(in area: CGSize) -> PictureGestures {
+        PictureGestures(moves: !editingMarks, taps: !handlesOnPicture && !model.pickingNeutral && !model.pickingRepair,
+                        holds: !handlesOnPicture && !model.pickingRepair,
+                        drag: { dragged($0, in: area) }, pinch: { pinched($0, at: $1, in: area) },
+                        tap: tapped,
+                        twoTaps: { if zoom > 1 { withAnimation(.easeOut(duration: 0.2)) { showWhole() } } else { tapped() } },
+                        hold: { model.setShowingOriginal($0) })
+    }
+
+    /// Full screen and back; with the keyboard up, only the keyboard away.
+    private func tapped() {
+        guard ShareController.top?.view.endEditing(true) != true else { return }
+        withAnimation(.snappy(duration: 0.24)) { immersive.toggle() }
+    }
+
+    /// The whole picture, unzoomed.
+    func showWhole() {
+        zoom = 1
+        pan = .zero
+        fingers = PictureFingers()
+    }
+
+    /// One finger moves the zoomed picture, or two, which may spread at the same time.
+    func dragged(_ pan: UIPanGestureRecognizer, in area: CGSize) {
+        switch pan.state {
+        case .began, .changed:
+            guard !model.showingOriginal else { return }
+            let by = pan.translation(in: pan.view)
+            fingers.drag(CGSize(width: by.x, height: by.y))
+            follow(in: area)
+        case .ended, .cancelled: fingers.end(pinch: false, zoom: zoom, pan: self.pan)
+        default: break
         }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityLabel(label)
     }
 
-    /// `@GestureState` resets itself however the touch ends, so the original never sticks.
-    var compareGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.25)
-            .sequenced(before: DragGesture(minimumDistance: 0))
-            .updating($comparing) { value, state, _ in
-                if case .second(true, _) = value { state = true }
-            }
+    /// `at`: the place between the fingers, on the picture's view.
+    func pinched(_ pinch: UIPinchGestureRecognizer, at: CGPoint, in area: CGSize) {
+        switch pinch.state {
+        case .began:
+            let whole = PictureFit(picture: model.editor.pictureSize ?? area, view: area)
+            most = model.mostZoom(fitted: whole.rect.width * displayScale)
+            fingers.beginPinch(at: CGSize(width: at.x - area.width / 2, height: at.y - area.height / 2))
+        case .changed:
+            fingers.pinch(pinch.scale)
+            follow(in: area)
+        case .ended, .cancelled:
+            fingers.end(pinch: true, zoom: zoom, pan: pan)
+        default: break
+        }
     }
 
-    /// Lifting the finger after a compare is not a tap.
-    var endsCompare: Bool {
-        model.showingOriginal || Date().timeIntervalSince(compareEndedAt) < 0.4
+    /// The picture where the fingers have it, its edges never inside the view's.
+    private func follow(in area: CGSize) {
+        let to = fingers.moved(most: most)
+        zoom = to.zoom
+        pan = held(to.pan, zoom: zoom, in: area)
     }
 
-    var pictureTapGesture: some Gesture {
-        TapGesture(count: 2)
-            .onEnded {
-                guard !endsCompare else { return }
-                if zoom > 1 || pan != .zero {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        zoom = 1
-                        savedZoom = 1
-                        pan = .zero
-                        savedPan = .zero
-                    }
-                } else {
-                    withAnimation(.snappy(duration: 0.24)) { immersive.toggle() }
-                }
-            }
-            .exclusively(before: TapGesture().onEnded {
-                guard !endsCompare else { return }
-                withAnimation(.snappy(duration: 0.24)) { immersive.toggle() }
-            })
-    }
-
-    var imageGestures: some Gesture {
-        SimultaneousGesture(
-            MagnificationGesture()
-                .onChanged { value in
-                    zoom = min(max(savedZoom * value, 1), 4)
-                    if zoom <= 1 { pan = .zero }
-                }
-                .onEnded { _ in
-                    savedZoom = zoom
-                    if zoom <= 1 { savedPan = .zero }
-                },
-            DragGesture(minimumDistance: 4)
-                .onChanged { value in
-                    guard zoom > 1, !model.showingOriginal else { return }
-                    pan = CGSize(width: savedPan.width + value.translation.width,
-                                 height: savedPan.height + value.translation.height)
-                }
-                .onEnded { _ in savedPan = pan }
-        )
+    private func held(_ pan: CGSize, zoom: CGFloat, in area: CGSize) -> CGSize {
+        PictureFit(picture: model.editor.pictureSize ?? area, view: area, zoom: zoom, pan: pan).held
     }
 
     var emptyState: some View {
@@ -245,7 +221,7 @@ extension EditorView {
                     .foregroundStyle(Color.labCream)
                 Text(String(localized: "回到照片墙重新打开，或查看诊断信息。"))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.labDim)
                     .multilineTextAlignment(.center)
             }
             Button {
@@ -256,7 +232,7 @@ extension EditorView {
                     .padding(.horizontal, 22)
                     .frame(minHeight: 46)
                     .background(Color.labRed, in: Capsule())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.black)
             }
             .buttonStyle(.plain)
         }

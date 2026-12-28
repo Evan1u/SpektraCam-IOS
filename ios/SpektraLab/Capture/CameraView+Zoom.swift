@@ -97,7 +97,7 @@ extension CameraView {
         let lenses = camera.lenses
         guard let widest = lenses.first else { return }
         let longest = lenses.last!
-        var target = min(max(mm, Double(widest.millimetres)), Double(longest.millimetres) * 4)
+        let target = min(max(mm, Double(widest.millimetres)), Double(longest.millimetres) * 4)
         let pick = lenses.last { Double($0.millimetres) <= target + 0.01 } ?? widest
         focal = target
         let changed = lens != pick.id || midGlide
@@ -204,8 +204,11 @@ extension CameraView {
         var shotLook = model.rollRecipe(roll, paper: rollPaper)
         // The exposure dragged in the viewfinder (the sun) is the photographer's: kept in the photo as its exposure
         // compensation, on top of the develop's own meter — which otherwise re-metered it away. Not in manual mode.
+        // A recipe's own compensation stays under it: the viewfinder shows the two together.
         if !status.manual, abs(status.bias) >= 0.05 {
-            shotLook?.params[FilmParam.exposureCompensation.key] = (Double(status.bias) * 10).rounded() / 10
+            let key = FilmParam.exposureCompensation.key
+            let ev = (shotLook?.params[key] ?? 0) + Double(status.bias)
+            shotLook?.params[key] = (min(max(ev, -3), 3) * 10).rounded() / 10
         }
 #if DEBUG
         let meterFrame = finder.debugFrame, meterMethod = shotLook?.exposureMethod ?? "balanced"
@@ -232,8 +235,9 @@ extension CameraView {
                     shot += 1
                 }
             } catch {
-NSLog("SpektraLab capture failed: %@", String(describing: error))
-                problem = String(localized: "拍摄失败：\(error.localizedDescription)")
+                NSLog("SpektraLab capture failed: %@", String(describing: error))
+                // A note that goes again: over the viewfinder it stayed through every good shot after it.
+                model.libraryMessage = String(localized: "拍摄失败：\(error.localizedDescription)")
             }
         }
     }

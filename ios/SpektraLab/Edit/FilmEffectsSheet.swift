@@ -1,81 +1,23 @@
-//  FilmEffectsSheet.swift — the film edge (片边) and date-back controls, embedded in the deck or as a sheet. Split out of ContentView.swift (2026-12-03).
+//  FilmEffectsSheet.swift — the film edge (片边) and date-back controls, embedded in the deck. Split out of ContentView.swift (2026-12-03).
 
 import SwiftUI
-import PhotosUI
-import MetalKit
-import UIKit
-import UniformTypeIdentifiers
 
 // MARK: - the physical film edge and date back
 
-/// The controls behind the compact “片边 / 日期” chips. They stay out of the
-/// preview strip until someone asks for them, because they change the
-/// physical gate rather than the picture's colour look.
+/// The panels of the 片边 and 日期 tools: they change the physical gate and what is exposed on the film beside the
+/// picture, rather than the picture's colour look.
 struct FilmEffectsSheet: View {
     var model: ViewModel
-    /// `.border` or `.date` alone, embedded in the editor's deck; `.all` as a sheet.
-    enum Part { case all, border, date }
-    var part: Part = .all
-    @Environment(\.dismiss) private var dismiss
-    @State private var dataDraft = ""
-    @State private var edgeDraft = ""
+    enum Part { case border, date }
+    var part: Part
 
     var body: some View {
-        if part == .all { sheet } else { embedded }
-    }
-
-    private var embedded: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if part == .border { borderSection } else { dateSection }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-        }
-        .onAppear { dataDraft = model.shootingDataText; edgeDraft = model.edgeText }
-        .onDisappear {
-            model.setEdgeText(edgeDraft)
-            if dataDraft != model.shootingDataText { model.setShootingDataText(dataDraft) }
-        }
-    }
-
-    private var sheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 13) {
-                    Text(String(localized: "让画面重新成为一段底片。片边、齿孔、格号、日期与拍摄数据都按上游引擎的曝光模型生成，并和照片一起显影。"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    borderSection
-                    dateSection
-                }
-                .padding(16)
-            }
-            .background(Color.labInk.ignoresSafeArea())
-            .navigationTitle(String(localized: "片边与日期后背"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "完成")) {
-                        model.setShootingDataText(dataDraft)
-                        model.setEdgeText(edgeDraft)
-                        dismiss()
-                    }
-                    .fontWeight(.semibold)
-                }
-            }
-        }
-        .tint(Color.labRed)
-        .presentationDetents([.large])
-        .labSheetBackground()
-        .onAppear { dataDraft = model.shootingDataText; edgeDraft = model.edgeText }
-        .onDisappear {
-            model.setEdgeText(edgeDraft)
-            if dataDraft != model.shootingDataText {
-                model.setShootingDataText(dataDraft)
-            }
         }
     }
 
@@ -92,24 +34,27 @@ struct FilmEffectsSheet: View {
                     .tint(Color.labRed)
             }
 
-            Text(String(localized: "片边文字"))
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            TextField(model.currentFilmName.uppercased(), text: $edgeDraft)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                .submitLabel(.done)
-                .onSubmit { model.setEdgeText(edgeDraft) }
-                .padding(.horizontal, 10)
-                .frame(height: 36)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-            Text(String(localized: "留空就印胶片名。建议用英文字母和数字，最多 24 个字符。"))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            if let own = EdgeWords.of(model.filmStock, name: model.currentFilmName, on120: model.selectedGate.on120) {
+                Text(String(localized: "片边文字"))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.labDim)
+                LookField(placeholder: own, value: model.edgeText, limit: 24) { model.setEdgeText($0) }
+                    .textInputAutocapitalization(.characters)
+                    .padding(.horizontal, 10)
+                    .frame(height: 36)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                Text(String(localized: "留空就印这款胶片自己的字样。建议用英文字母和数字，最多 24 个字符。"))
+                    .font(.caption2)
+                    .foregroundStyle(Color.labDim)
+            } else {
+                Text(String(localized: "这款胶片的片边字样没有实物可以参照，所以只有片基和齿孔，不印字。"))
+                    .font(.caption2)
+                    .foregroundStyle(Color.labDim)
+            }
 
             Text(String(localized: "片幅"))
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.labDim)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
@@ -126,7 +71,7 @@ struct FilmEffectsSheet: View {
             // Engine 2.4.1's motion-picture gauges: their own row.
             Text(String(localized: "电影画幅（颜色在“胶片”里选，如 Vision3）"))
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.labDim)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
                     ForEach(FilmGateCatalog.gates.filter { $0.manualOnly && $0.id != "135_sprocket" && $0.id != FilmGateCatalog.halfPairID }) { gate in
@@ -137,7 +82,7 @@ struct FilmEffectsSheet: View {
 
             Text(String(localized: "片边方向"))
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.labDim)
                 .padding(.top, 2)
 
             Picker(String(localized: "片边方向"), selection: Binding(
@@ -157,7 +102,7 @@ struct FilmEffectsSheet: View {
                      : String(localized: "当前 \(model.gateDisplayName) · \(model.stripOrientation.detail)。为避免拉伸，画面会中心裁切到对应方向的片条，预览与导出使用同一构图。"))
             }
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.labDim)
             .fixedSize(horizontal: false, vertical: true)
         }
         .effectCard()
@@ -178,7 +123,7 @@ struct FilmEffectsSheet: View {
             }
 
             if !model.dateBackAvailable {
-                Text(String(localized: "这个全景片幅在真实相机上没有日期后背，引擎会忽略日期曝光。"))
+                Text(String(localized: "用这种画幅的相机没有日期后背，片子上印不了日期。换 135 或 120 的画幅，或者关掉片边印在画面里。"))
                     .font(.caption2)
                     .foregroundStyle(Color.labRed.opacity(0.85))
             }
@@ -202,8 +147,15 @@ struct FilmEffectsSheet: View {
                     Spacer()
                     Text(String(localized: "负片曝光"))
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Color.labDim)
                 }
+
+                Picker(String(localized: "日期顺序"), selection: Binding(
+                    get: { model.dateBackOrder },
+                    set: { order in model.edit { $0.dateOrder = order == .japan ? nil : order.rawValue } })) {
+                    ForEach(DateBackOrder.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
 
                 Picker(String(localized: "字面"), selection: Binding(
                     get: { model.dateBackStyle },
@@ -227,7 +179,7 @@ struct FilmEffectsSheet: View {
                 if !model.filmBorderEnabled {
                     Text(String(localized: "打开片边后才能把日期放在帧与帧之间；当前会曝在画面内。"))
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.labDim)
                 }
 
                 Picker(String(localized: "角落"), selection: Binding(
@@ -239,19 +191,31 @@ struct FilmEffectsSheet: View {
                 }
                 .pickerStyle(.segmented)
 
+                HStack(spacing: 18) {
+                    FinishSlider(title: String(localized: "大小"), value: Binding(
+                        get: { model.recipe.dateSize ?? 1 },
+                        set: { v in model.edit { $0.dateSize = abs(v - 1) < 0.005 ? nil : v } }),
+                                 range: 0.4...3, rest: 1, text: { String(format: "%.1f×", $0) })
+                    FinishSlider(title: String(localized: "亮度"), value: Binding(
+                        get: { model.recipe.dateLight ?? 0 },
+                        set: { v in model.edit { $0.dateLight = abs(v) < 0.005 ? nil : v } }),
+                                 range: -2...2.5, text: { Fmt.signed($0, decimals: 1) + " EV" })
+                }
+
                 VStack(alignment: .leading, spacing: 6) {
                     Text(String(localized: "拍摄数据"))
                         .font(.footnote)
-                    TextField("1/125  F2.8  ISO 400  50mm", text: $dataDraft)
+                    LookField(placeholder: String(localized: "没有记录，可以自己写，如 1/125  F2.8"), value: model.shootingDataText, limit: 40) { model.setShootingDataText($0) }
                         .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
                         .font(.system(.footnote, design: .monospaced))
                         .padding(10)
                         .background(Color.white.opacity(0.055),
                                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    Text(String(localized: "120 会印在片边留白，135 会印在齿孔之间；日期仍按上面的字面曝光。"))
+                    Text(model.filmBorderEnabled
+                         ? String(localized: "照片自己的快门、光圈、ISO 和焦距，可以改；清空就不印。120 印在片边留白，135 印在两格之间。")
+                         : String(localized: "打开片边才会印：它在画面外面。"))
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.labDim)
                 }
             }
         }
@@ -267,10 +231,10 @@ struct FilmEffectsSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(.caption2, weight: .semibold))
-                    .foregroundStyle(selected ? Color.labCream : Color.secondary)
+                    .foregroundStyle(selected ? Color.labCream : Color.labCream.opacity(0.8))
                 Text(detail)
                     .font(.system(.caption2, weight: .medium))
-                    .foregroundStyle(selected ? Color.labRed : Color.secondary.opacity(0.55))
+                    .foregroundStyle(selected ? Color.labRed : Color.labDim)
                     .lineLimit(1)
             }
             .padding(.horizontal, 10)
@@ -284,6 +248,28 @@ struct FilmEffectsSheet: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A line of text kept in the look as it is typed, so leaving the panel or the photo loses nothing; undo, redo and reset
+/// show in it.
+private struct LookField: View {
+    let placeholder: String
+    let value: String
+    let limit: Int
+    let commit: (String) -> Void
+    @State private var text = ""
+    private var kept: String { String(text.trimmingCharacters(in: .whitespaces).prefix(limit)) }
+
+    var body: some View {
+        TextField(placeholder, text: $text)
+            .autocorrectionDisabled()
+            .submitLabel(.done)
+            .onAppear { text = value }
+            .onChange(of: text) { commit(kept) }
+            // A beat later: set at once after a Pinyin composition, the field went on showing the old text (iOS 27).
+            .onChange(of: value) { if value != kept { let now = value; DispatchQueue.main.async { text = now } } }
     }
 }
 

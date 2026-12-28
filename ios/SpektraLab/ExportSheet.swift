@@ -30,7 +30,7 @@ struct ExportSheet: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(preset.title).foregroundStyle(Color.labCream)
-                                    Text(preset.detail).font(.caption).foregroundStyle(.secondary)
+                                    Text(preset.detail).font(.caption).foregroundStyle(Color.labCream.opacity(0.5))
                                 }
                                 Spacer()
                                 if preset.matches(model.exportOptions) {
@@ -38,6 +38,7 @@ struct ExportSheet: View {
                                 }
                             }
                         }
+                        .accessibilityAddTraits(preset.matches(model.exportOptions) ? .isSelected : [])
                     }
                 } header: {
                     Text(String(localized: "推荐设置"))
@@ -71,6 +72,7 @@ struct ExportSheet: View {
                     Section {
                         HStack {
                             Slider(value: $model.exportOptions.quality, in: 0.7...1.0, step: 0.01)
+                                .accessibilityLabel(String(localized: "质量"))
                             Text("\(Int((model.exportOptions.quality * 100).rounded()))")
                                 .monospacedDigit()
                                 .frame(width: 36, alignment: .trailing)
@@ -123,19 +125,19 @@ struct ExportSheet: View {
                         }
                     }
                     .fontWeight(.semibold)
+                    .confirmationDialog(String(localized: "“照片”里已经有这张的成片"),
+                                        isPresented: Binding(get: { previousPrint != nil }, set: { if !$0 { previousPrint = nil } }),
+                                        titleVisibility: .visible, presenting: previousPrint) { previous in
+                        Button(String(localized: "替换旧的成片")) { start(replacing: previous.assetID) }
+                        Button(String(localized: "另存一张")) { start(replacing: nil) }
+                        Button(String(localized: "取消"), role: .cancel) {}
+                    } message: { previous in
+                        Text(previous.changed
+                             ? String(localized: "上次导出后改过这张照片（胶片、相纸、曝光、后期或裁剪），新成片会和旧的不一样。替换会把旧的移到“最近删除”。")
+                             : String(localized: "上次导出后没有改过，新成片和旧的一样。替换会把旧的移到“最近删除”。"))
+                    }
                 }
             }
-        }
-        .confirmationDialog(String(localized: "“照片”里已经有这张的成片"),
-                            isPresented: Binding(get: { previousPrint != nil }, set: { if !$0 { previousPrint = nil } }),
-                            titleVisibility: .visible, presenting: previousPrint) { previous in
-            Button(String(localized: "替换旧的成片")) { start(replacing: previous.assetID) }
-            Button(String(localized: "另存一张")) { start(replacing: nil) }
-            Button(String(localized: "取消"), role: .cancel) {}
-        } message: { previous in
-            Text(previous.changed
-                 ? String(localized: "上次导出后改过这张照片（胶片、相纸、曝光、后期或裁剪），新成片会和旧的不一样。替换会把旧的移到“最近删除”。")
-                 : String(localized: "上次导出后没有改过，新成片和旧的一样。替换会把旧的移到“最近删除”。"))
         }
         .tint(Color.labRed)
         .presentationDetents([.medium, .large])
@@ -155,7 +157,7 @@ struct ExportSheet: View {
                 if let original = model.exportCappedFromMegapixels {
                     Text(String(localized: "原图 \(String(format: "%.1f", original)) MP。手机内存放不下全尺寸冲洗，按上面的尺寸导出。"))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.labDim)
                 }
                 LabeledContent(String(localized: "预计大小")) {
                     if let bytes = estimate.bytes {
@@ -165,13 +167,19 @@ struct ExportSheet: View {
                     } else {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.mini)
-                            Text(String(localized: "估算中…")).foregroundStyle(.secondary)
+                            Text(String(localized: "估算中…")).foregroundStyle(Color.labDim)
                         }
                     }
                 }
             } else {
                 Text(String(localized: "打开一张照片后可以看到预计尺寸和大小"))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.labDim)
+            }
+            let lost = model.watermarkShelf.missing(model.recipe.watermarks)
+            if lost > 0 {
+                Label(String(localized: "有 \(lost) 个水印的图片已经不在水印库里，成片上不会有。"), systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
             }
         } header: {
             Text(String(localized: "预计输出"))
@@ -189,19 +197,20 @@ struct ExportSheet: View {
 /// the top-most view controller. Presenting it through a SwiftUI `.sheet`
 /// raced the export sheet's dismissal and was silently dropped.
 enum ShareController {
+    /// The page in front, whatever covers the root.
+    @MainActor static var top: UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        guard var top = (scene?.keyWindow ?? scene?.windows.first)?.rootViewController else { return nil }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        return top
+    }
+
     @MainActor
     static func present(url: URL, onFinish: @escaping @MainActor () -> Void) {
-        let scene = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        guard var top = scene?.windows.first(where: \.isKeyWindow)?.rootViewController
-                ?? scene?.windows.first?.rootViewController else {
+        guard let top else {
             onFinish()
             return
-        }
-        while let next = top.presentedViewController, !next.isBeingDismissed {
-            top = next
         }
         let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         controller.completionWithItemsHandler = { _, _, _, _ in
@@ -236,12 +245,13 @@ struct ExportSettingsSheet: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(preset.title).foregroundStyle(Color.labCream)
-                                    Text(preset.detail).font(.caption).foregroundStyle(.secondary)
+                                    Text(preset.detail).font(.caption).foregroundStyle(Color.labCream.opacity(0.5))
                                 }
                                 Spacer()
                                 if preset.matches(model.exportOptions) { Image(systemName: "checkmark").foregroundStyle(Color.labRed) }
                             }
                         }
+                        .accessibilityAddTraits(preset.matches(model.exportOptions) ? .isSelected : [])
                     }
                 } header: { Text(String(localized: "推荐设置")) }
                 Section {
@@ -260,6 +270,7 @@ struct ExportSettingsSheet: View {
                     Section {
                         HStack {
                             Slider(value: $model.exportOptions.quality, in: 0.7...1.0, step: 0.01)
+                                .accessibilityLabel(String(localized: "质量"))
                             Text("\(Int((model.exportOptions.quality * 100).rounded()))").monospacedDigit().frame(width: 36, alignment: .trailing)
                         }
                     } header: { Text(String(localized: "质量")) } footer: { Text(String(localized: "推荐 90：和 100 肉眼看不出差别，文件小一半左右。")) }
@@ -362,6 +373,7 @@ struct ExportSizeAndNameSections: View {
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
         .contextMenu {
             Button(String(localized: "往前")) { shift(t, -1) }.disabled(naming.order.first == t)
             Button(String(localized: "往后")) { shift(t, 1) }.disabled(naming.order.last == t)
@@ -415,14 +427,15 @@ struct ExportSizePage: View {
     private func row(_ title: String, picked: Bool, line: String?, pick: @escaping () -> Void) -> some View {
         Button(action: pick) { label(title, picked: picked, line: line) }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(picked ? .isSelected : [])
     }
 
     private func label(_ title: String, picked: Bool, line: String?) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "checkmark").foregroundStyle(Color.labRed).opacity(picked ? 1 : 0)
+            Image(systemName: "checkmark").foregroundStyle(Color.labRed).opacity(picked ? 1 : 0).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(Color.labCream)
-                if let line { Text(line).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
+                if let line { Text(line).font(.caption).foregroundStyle(Color.labDim).monospacedDigit() }
             }
             Spacer(minLength: 0)
         }
@@ -445,8 +458,9 @@ struct ExportSizePage: View {
                 .frame(width: 80)
                 .padding(.horizontal, 8).frame(height: 32)
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                .onChange(of: long ? longText : shortText) { size = edgeValue(long) }
-            Text("px").foregroundStyle(.secondary)
+                // Only what is typed: the numbers put in as the page opens must not pick a size.
+                .onChange(of: long ? longText : shortText) { if typing == long { size = edgeValue(long) } }
+            Text("px").foregroundStyle(Color.labDim)
         }
     }
 

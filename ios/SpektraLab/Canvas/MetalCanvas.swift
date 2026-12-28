@@ -8,7 +8,9 @@ struct MetalCanvas: UIViewRepresentable {
     static let pixelFormat = MTLPixelFormat.rgba16Float
 
     let renderer: CanvasRenderer?
+    /// What the renderer has been given (`ViewModel.show`) and the develop it is of: a change here is what has SwiftUI draw again.
     let texture: MTLTexture?
+    let develop: String
     let zoom: CGFloat
     let pan: CGSize
 
@@ -36,8 +38,7 @@ struct MetalCanvas: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MTKView, context: Context) {
-        renderer?.setTexture(texture)
-        renderer?.setViewport(zoom: zoom, pan: CGPoint(x: pan.width, y: pan.height), size: view.bounds.size)
+        renderer?.setViewport(zoom: zoom, pan: pan)
         view.setNeedsDisplay()
     }
 
