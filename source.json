@@ -19,7 +19,10 @@
       "iconURL": "https://raw.githubusercontent.com/Evan1u/SpektraCam-IOS/main/docs/icon.png",
       "tintColor": "#D97757",
       "category": "photo-video",
-      "screenshots": [],
+      "screenshots": [
+        "https://raw.githubusercontent.com/Evan1u/SpektraCam-IOS/main/docs/screenshots/filming.png",
+        "https://raw.githubusercontent.com/Evan1u/SpektraCam-IOS/main/docs/screenshots/editing.png"
+      ],
       "versions": [
         {
           "version": "1.0.0",

@@ -20,7 +20,7 @@ say() { printf '==> %s\n' "$1"; }
 version="$(xcodebuild -version 2>/dev/null | awk 'NR==1{print $2}')" || true
 [ -n "$version" ] || stop "Xcode is missing or not selected. Install it from the App Store, open it once, then run:
   sudo xcode-select -s /Applications/Xcode.app"
-[ "${version%%.*}" -ge 27 ] || stop "Xcode $version is too old: Xcode 27.2 or later is recommended, 27 at least."
+awk -v v="$version" 'BEGIN{split(v,a,"."); exit !(a[1]>27 || (a[1]==27 && a[2]>=1))}' || stop "Xcode $version is too old: Xcode 27.1 or later is needed."
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || stop "Python 3.9 or later is needed."
 say "Xcode $version"
 

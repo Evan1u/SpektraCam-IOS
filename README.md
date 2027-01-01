@@ -11,6 +11,8 @@ Take a photo and it is developed like real film: pick the film, pick the paper i
 - **Edit afterwards.** Tap a photo and change its film, light, warmth, contrast, color or grain. The original is never changed.
 - **Light by default,** with a dark theme in Settings. English and Chinese.
 
+<p align="center"><img src="docs/screenshots/filming.png" width="260" alt="Filming page"> &nbsp; <img src="docs/screenshots/editing.png" width="260" alt="Editor"><br><sub>The filming page and the editor. The viewfinder is empty because this picture comes from the simulator, which has no camera.</sub></p>
+
 ## Install it
 
 It is not on the App Store. You sign it with your own Apple account, and a free one is fine. You need an iPhone on iOS 18 or later, a computer and a cable.

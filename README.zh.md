@@ -11,6 +11,8 @@
 - **拍完还能改。** 点开照片就能换胶片，调光线、冷暖、对比、颜色和颗粒。原图不会被改动。
 - **默认浅色，** 设置里可以换深色。支持中文和英文。
 
+<p align="center"><img src="docs/screenshots/filming.png" width="260" alt="拍摄页"> &nbsp; <img src="docs/screenshots/editing.png" width="260" alt="编辑页"><br><sub>拍摄页和编辑页。截图来自没有摄像头的模拟器，所以取景画面是空的。</sub></p>
+
 ## 安装
 
 它不在 App Store 上，要用你自己的 Apple 账户签名，免费账户就行。需要 iOS 18 或更高版本的 iPhone、一台电脑和一根数据线。

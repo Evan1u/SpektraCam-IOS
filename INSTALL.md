@@ -7,7 +7,7 @@ The app has to be signed with the Apple account of the person who will use it. A
 | | Way 1: SideStore (recommended) | Way 2: build it in Xcode |
 |---|---|---|
 | Computer | Mac, Windows or Linux, for the first setup | Mac with Apple silicon, every time |
-| You need | Free apps: iLoader, SideStore, WireGuard | Xcode 27.2 or later, a very large download |
+| You need | Free apps: iLoader, SideStore, WireGuard | Xcode 27.1 or later, a very large download |
 | Renewing every 7 days | On the iPhone | On the Mac, with the phone plugged in |
 | Who does the work | The person clicks, the agent guides | The agent runs one command |
 
