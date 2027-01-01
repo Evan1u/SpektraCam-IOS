@@ -1,7 +1,7 @@
 # 更新记录 / Changelog
 
-每个版本更新了什么。安装和下载见 [README](README.md) 与 [Releases](../../releases)。
-What changed in each version. See the [README](README.en.md) and [Releases](../../releases) to install.
+每个版本更新了什么。安装和下载见 [README](README.zh.md) 与 [Releases](../../releases)。
+What changed in each version. See the [README](README.md) and [Releases](../../releases) to install.
 
 ## Dial edition 1.0.0 (Build 26) · 2027-01-01
 
