@@ -74,6 +74,7 @@ struct CameraView: View {
     @State var last: UIImage?
     @State var status = CameraController.Status()
     @State var histogram = HistogramFeed()
+    @State var byHand = ByHand()
     @State var lens: String?
     /// The back camera's focal length, 35 mm equivalent: a lens and its digital zoom (`aim`).
     @State var focal: Double = 24
@@ -283,6 +284,7 @@ struct CameraView: View {
             camera.setMode(chosen, mp: chosenMP)
             if ready && !front { lens = nil; aim(focal) }      // RAW snaps to a lens; the others may zoom
         }
+        .onChange(of: wantsFused) { _, on in changeFusing(on) }
         // 视频模式: the lens's video format, the mic in, the picture whole in the box; and back.
         .onChange(of: videoMode ? "\(videoSettings)" : "") { _, _ in
             camera.setVideo(videoMode ? videoSettings : nil)
@@ -339,6 +341,7 @@ struct CameraView: View {
             }
             camera.preferredMP = chosenMP
             camera.setFormat(chosen)
+            camera.setFused(wantsFused)
             let feed = histogram
             camera.onHistogram = { bins in Task { @MainActor in feed.bins = bins } }
             let finder = finder
@@ -366,10 +369,10 @@ struct CameraView: View {
             focal = Double(camera.lenses.first { $0.id == lens }?.millimetres ?? 24)
             level.start()
             while !Task.isCancelled {
-                let next = await camera.status()
+                let next = byHand.keeping(status, in: await camera.status())
                 if next != status { status = next }
-                finder.setMeter(method: model.rollRecipe(roll, paper: rollPaper)?.exposureMethod ?? "balanced",
-                                bias: next.manual ? 0 : next.bias)
+                if !byHand.turning { finder.setMeter(method: model.rollRecipe(roll, paper: rollPaper)?.exposureMethod ?? "balanced",
+                                bias: next.manual ? 0 : next.bias) }
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
         }
@@ -411,8 +414,12 @@ struct CameraView: View {
             let cube = await model.viewfinderLUT(roll: roll, paper: rollPaper)
             guard !Task.isCancelled else { return }      // another roll since: a slow old one must not cover the new one's look
             finder.setCube(cube, size: ViewModel.viewfinderLUTSize)
+            byHand.passed = ""
             baking = false
         }
+        // Put away in the middle of a turn: the loaded film's look again.
+        .onChange(of: openDial) { _, _ in passing(roll, rollPaper); byHand.passed = "" }
+        .task(id: openDial == .film ? "\(roll)|\(rollPaper ?? "")" : "") { await preloadLooks() }
         .sensoryFeedback(.impact(weight: .medium), trigger: shot) { _, _ in haptics }
         .libraryNote(model)
     }
@@ -564,4 +571,34 @@ extension CameraView {
     /// The panel slides up from the bottom edge as one piece, glass and all, and back down (the owner, 2026-12-13: the
     /// glass materializing in place read as a jump, "像瞬移").
     static var settingsTransition: AnyTransition { .move(edge: .bottom) }
+}
+
+/// When a setting was last turned by hand. The camera reports what it has, a moment behind a finger: written over the value
+/// just picked, it made the dial's numbers jump back and forth.
+@MainActor
+final class ByHand {
+    private var at = Date.distantPast
+    func touch() { at = Date() }
+    var turning: Bool { Date().timeIntervalSince(at) < 0.6 }
+    /// The film and paper last passed on the open dial (`CameraView.passing`).
+    var passed = ""
+
+    /// The camera's state, with the settings as the page has them while a finger is still turning one.
+    func keeping(_ page: CameraController.Status, in camera: CameraController.Status) -> CameraController.Status {
+        guard turning else { return camera }
+        var s = camera
+        (s.shutter, s.iso, s.bias, s.manual) = (page.shutter, page.iso, page.bias, page.manual)
+        (s.temperature, s.wbLocked) = (page.temperature, page.wbLocked)
+        return s
+    }
+}
+
+extension CameraView {
+    /// The exposure, by hand: the camera, the page and the film view's own exposure together.
+    func turnBias(_ ev: Float) {
+        byHand.touch()
+        status.bias = ev
+        camera.setBias(ev)
+        finder.setBias(status.manual ? 0 : ev)
+    }
 }

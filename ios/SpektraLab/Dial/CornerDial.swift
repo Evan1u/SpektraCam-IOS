@@ -284,12 +284,12 @@ struct CornerDial: View {
                 t.lastAngle = at.angle
                 turn = t
                 held[ring.id] = t.position
-                ring.follow?(t.position)
                 let now = Int(t.position.rounded())
                 if now != before {
                     ticks += 1
                     if ring.live { ring.pick(now) }
                 }
+                ring.follow?(t.position)          // after the mark: between two, the finger has the last word
             }
             .onEnded { g in
                 down = nil
@@ -323,6 +323,7 @@ struct CornerDial: View {
         held[ring.id] = ring.place == nil ? Double(mark) : nil
         if tapped { ticks += 1 }
         if tapped, let tap = ring.tap { tap(mark) } else if mark != ring.index || !ring.live { ring.pick(mark) }
+        if ring.live { ring.follow?(Double(mark)) }      // let go between two marks: on the one it settles at
     }
 }
 

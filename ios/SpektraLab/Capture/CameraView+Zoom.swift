@@ -54,6 +54,27 @@ extension CameraView {
         camera.lenses.first { $0.id == lens } ?? camera.lenses.last { Double($0.millimetres) <= focal + 0.01 }
     }
 
+    /// Nothing is set that needs one lens alone: the back lenses may be one camera (`CameraController.setFused`).
+    var wantsFused: Bool {
+        !videoMode && chosen != .raw && chosenMP == 12 && !status.manual && !status.wbLocked && !settingByHand
+    }
+
+    /// The camera dial open at a setting only a single lens takes: that lens goes in as the dial opens, before a finger turns it.
+    private var settingByHand: Bool { openDial == .camera && [.white, .iso, .shutter].contains(dialMode) }
+
+    /// Zooming crosses the lenses without a cut.
+    var seamless: Bool { wantsFused && !front && camera.fuses(chosen) }
+
+    /// One lens in for the lenses as one, or the other way: the picture held, then dissolved into the new camera's.
+    func changeFusing(_ on: Bool) {
+        guard ready, !front, camera.fuses(chosen), !reduceMotion, let l = lensInUse else { camera.setFused(on); return }
+        // A glide that was waiting to change lenses itself: straight there.
+        glideTask?.cancel()
+        glideTask = nil
+        let zoom = focal / Double(l.millimetres)
+        handOver(by: { camera.setFused(on, lens: (l.device, zoom), ready: $0) })
+    }
+
     /// The stop the zoom counts from: the last one tapped, else the lens in use's own length.
     var base: Double? {
         if baseStop > 0, lensOf(baseStop)?.id == lensInUse?.id { return Double(baseStop) }
@@ -64,7 +85,10 @@ extension CameraView {
     /// 1 → 5, 2 → 10, 4 → 20, 8 → 40), all on that stop's lens — past the next lens's length too, without changing
     /// lenses (each change stalled the picture). The stops change ranges (the owner, 2026-12-12).
     var lensRange: ClosedRange<Double>? {
-        base.map { $0...$0 * Self.cropReach }
+        if seamless, let a = camera.lenses.first, let b = camera.lenses.last {
+            return Double(a.millimetres)...Double(b.millimetres) * 2 * Self.cropReach
+        }
+        return base.map { $0...$0 * Self.cropReach }
     }
 
     /// The lens a stop belongs to: the longest at or under it (2× is the main camera's, 8× the telephoto's).
@@ -72,6 +96,7 @@ extension CameraView {
 
     /// The lit stop: the one whose range the zoom is in.
     var nearestStop: Int? {
+        if seamless { return stops.last { Double($0) <= focal + 0.01 } ?? stops.first }
         if let b = base, stops.contains(Int(b)) { return Int(b) }
         return stops.min { abs(log(Double($0) / focal)) < abs(log(Double($1) / focal)) }
     }
@@ -80,17 +105,20 @@ extension CameraView {
     /// moment and the live preview cut to the new lens with a jump (the owner: "not smooth"). `then` runs once the new
     /// lens's frames are showing.
     func handOver(_ device: AVCaptureDevice, zoom: Double, then: (@MainActor @Sendable () -> Void)? = nil) {
+        handOver(by: { camera.use(device, zoom: zoom, ready: $0) }, then: then)
+    }
+
+    private func handOver(by change: (@escaping @MainActor @Sendable () -> Void) -> Void, then: (@MainActor @Sendable () -> Void)? = nil) {
         let token = UUID()
         handToken = token
         handingOver = true
         finder.hold()
-        camera.use(device, zoom: zoom) {
+        change {
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(100))      // the new lens's first frames
                 guard handToken == token else { return }
-                finder.release()
+                finder.release()          // dissolves into the new lens's picture
                 then?()
-                try? await Task.sleep(for: .milliseconds(150))
+                try? await Task.sleep(for: .seconds(FilmViewfinderRenderer.dissolving + 0.1))
                 if handToken == token { handingOver = false }
             }
         }
@@ -110,6 +138,7 @@ extension CameraView {
         focal = target
         let changed = lens != pick.id || midGlide
         lens = pick.id
+        if seamless { camera.use(pick.device, zoom: target / Double(pick.millimetres)); return }
         if changed {
             if hold && ready && !reduceMotion { handOver(pick.device, zoom: target / Double(pick.millimetres)) }
             else { camera.use(pick.device, zoom: target / Double(pick.millimetres)) }
@@ -131,7 +160,7 @@ extension CameraView {
             if held != target && abs(focal - held) > 0.01 { stopTick += 1 }      // a tick at the lens's end
             target = held
         }
-        let own = base.map { [$0] } ?? []
+        let own = seamless ? stops.map(Double.init) : base.map { [$0] } ?? []
         if let stop = own.first(where: { abs(log2(mm / $0)) < catchAt }) { target = stop }
         // A tick on arriving at a stop, or on passing one strictly between the last zoom and this one (a fast hand).
         let lo: Double = min(focal, target), hi: Double = max(focal, target)
@@ -141,10 +170,20 @@ extension CameraView {
         let crossed = arrived || passed
         if crossed { stopTick += 1 }
         // On the lens in use, cropping: `aim` would pick the longest lens under the focal length and change cameras.
+        if seamless { baseStop = 0; zoomAcross(to: target); return }
         guard let l = lensInUse else { aim(target); return }
         focal = target
         lens = l.id
         camera.setZoom(target / Double(l.millimetres))
+    }
+
+    /// Straight to a focal length, whichever lens it is on: the virtual camera crosses between them by itself.
+    private func zoomAcross(to mm: Double, rate: Float? = nil) {
+        guard let pick = camera.lenses.last(where: { Double($0.millimetres) <= mm + 0.01 }) ?? camera.lenses.first else { return }
+        focal = mm
+        if lens != pick.id { lens = pick.id }
+        let zoom = mm / Double(pick.millimetres)
+        if let rate { camera.rampZoom(zoom, on: pick.device, rate: rate) } else { camera.setZoom(zoom, on: pick.device) }
     }
 
     /// The focal dial under a finger: the scene zooms with it. Longer, the lens in use crops until the finger is up (then
@@ -161,6 +200,7 @@ extension CameraView {
         baseStop = 0                 // also tells a glide that waits for its lens that the finger has taken over
         guard let widest = camera.lenses.first, let current = lensInUse else { return }
         let target = max(mm, Double(widest.millimetres))
+        if seamless { zoomAcross(to: target); return }
         focal = target
         if target < Double(current.millimetres) - 0.01 {
             let pick = camera.lenses.last { Double($0.millimetres) <= target + 0.01 } ?? widest
@@ -207,6 +247,10 @@ extension CameraView {
         }
         baseStop = Int(mm)
         let from = focal
+        if seamless {
+            zoomAcross(to: target, rate: Float(max(abs(log2(target / from)) / Self.glideTime, 1)))
+            return
+        }
         // Doublings a second. A dial let go right on a stop has next to nothing left to go.
         let rate = Float(max(abs(log2(target / from)) / Self.glideTime, 1))
         lens = pick.id

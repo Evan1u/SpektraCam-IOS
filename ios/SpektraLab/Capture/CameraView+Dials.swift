@@ -204,16 +204,52 @@ extension CameraView {
         return FilmPaperDial(films: rolls, film: rolls.firstIndex { $0.id == roll } ?? 0,
                              papers: papers, paper: papers.firstIndex { $0.id == look?.printStock } ?? 0, scale: s,
                              open: Binding(get: { openDial == .film }, set: { openDial = $0 ? .film : nil }),
-                             pickFilm: { roll = $0 },
+                             pickFilm: { passing($0, nil); roll = $0 },
                              pickPaper: { id in
                                  guard !id.isEmpty, !roll.hasPrefix("recipe:"), !roll.isEmpty else { return }
+                                 passing(roll, id)
                                  // A recommended paper becomes this film's paper from now on; another, this visit only.
                                  if StockCatalog.recommendedPapers(for: roll).contains(id) {
                                      UserDefaults.standard.set(id, forKey: StockCatalog.filmPaperKey(roll))
                                  }
                                  paperPick = (roll, id)
                              },
+                             passFilm: { passing($0, nil) },
+                             passPaper: { if !$0.isEmpty, !roll.hasPrefix("recipe:") { passing(roll, $0) } },
                              all: { choosingRoll = true })
+    }
+
+    /// The film or paper a finger is passing on the open dial, in the live picture at once where its look is known already
+    /// (`preloadLooks`); where the finger lets go is what is loaded.
+    func passing(_ film: String, _ paper: String?) {
+        let paper = paper ?? (film == roll ? rollPaper : nil), now = "\(film)|\(paper ?? "")"
+        guard filmLook, !film.isEmpty, byHand.passed != now else { return }
+        byHand.passed = now
+        guard let cube = model.knownViewfinderLUT(roll: film, paper: paper) else { return }
+        finder.setCube(cube, size: ViewModel.viewfinderLUTSize)
+    }
+
+    /// With the film dial open, the looks nearest the loaded one are made ready, outward from it.
+    func preloadLooks() async {
+        guard filmLook, openDial == .film else { return }
+        let rolls = model.dialRolls.map(\.id)
+        let here = rolls.firstIndex(of: roll) ?? 0
+        var next: [(String, String?)] = []
+        if let look = model.rollRecipe(roll, paper: rollPaper), !roll.hasPrefix("recipe:"), !model.catalog.isSlide(look.filmStock) {
+            let papers = model.dialPapers(for: look.filmStock).map(\.id), p = papers.firstIndex(of: look.printStock) ?? 0
+            next += [p + 1, p - 1].filter(papers.indices.contains).map { (roll, papers[$0]) }
+        }
+        for step in 1...6 { next += [here + step, here - step].filter(rolls.indices.contains).map { (rolls[$0], nil) } }
+        // The loaded film's own look first, and no shot kept waiting for the engine.
+        while baking || pending > 0 {
+            try? await Task.sleep(for: .milliseconds(200))
+            if Task.isCancelled { return }
+        }
+        for (film, paper) in next where !film.isEmpty {
+            while pending > 0, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+            guard !Task.isCancelled else { return }
+            _ = await model.viewfinderLUT(roll: film, paper: paper)
+        }
     }
 
     // MARK: the camera's settings
@@ -225,10 +261,18 @@ extension CameraView {
                                          2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800]
 
     /// A setting's marks: what each says, which is on, and what choosing one does.
-    private struct Marks { var labels: [String]; var index: Int; var pick: (Int) -> Void; var auto: (() -> Void)?; var isAuto: Bool }
+    /// `follow`: the camera follows the finger between the marks too, by `pick`'s own value at each.
+    private struct Marks { var labels: [String]; var index: Int; var pick: (Int) -> Void; var follow: ((Double) -> Void)?; var auto: (() -> Void)?; var isAuto: Bool }
 
     private static func nearest(_ v: Double, in all: [Double]) -> Int {
         all.indices.min { abs(log(all[$0] / max(v, 1e-9))) < abs(log(all[$1] / max(v, 1e-9))) } ?? 0
+    }
+
+    /// The value between two marks; `log`: even steps are even ratios (shutter, ISO).
+    private static func between(_ all: [Double], _ at: Double, log: Bool = true) -> Double {
+        guard all.count > 1 else { return all.first ?? 0 }
+        let i = min(max(Int(at), 0), all.count - 2), t = at - Double(i)
+        return log ? all[i] * pow(all[i + 1] / all[i], t) : all[i] + (all[i + 1] - all[i]) * t
     }
 
     private func marks(_ mode: DialMode) -> Marks {
@@ -236,27 +280,31 @@ extension CameraView {
         case .white:
             let all = stride(from: 2500.0, through: 9000, by: 100).map { $0 }
             return Marks(labels: all.map { "\(Int($0))" }, index: Self.nearest(Double(status.temperature), in: all), pick: {
-                status.temperature = Float(all[$0]); status.wbLocked = true; camera.setTemperature(Float(all[$0]))
-            }, auto: { status.wbLocked = false; camera.setTemperature(nil) }, isAuto: !status.wbLocked)
+                byHand.touch(); status.temperature = Float(all[$0]); status.wbLocked = true; camera.setTemperature(Float(all[$0]))
+            }, follow: { byHand.touch(); camera.setTemperature(Float(Self.between(all, $0, log: false))) },
+            auto: { byHand.touch(); status.wbLocked = false; camera.setTemperature(nil) }, isAuto: !status.wbLocked)
         case .iso:
             let fit = Self.isos.filter { $0 >= Double(status.minISO) * 0.99 && $0 <= Double(status.maxISO) * 1.01 }
             let all = fit.isEmpty ? [Double(max(status.iso, 1))] : fit
             return Marks(labels: all.map { "\(Int($0))" }, index: Self.nearest(Double(status.iso), in: all), pick: {
-                status.iso = Float(all[$0]); status.manual = true; camera.setManual(shutter: nil, iso: Float(all[$0]))
-            }, auto: { status.manual = false; camera.setAutoExposure() }, isAuto: !status.manual)
+                byHand.touch(); status.iso = Float(all[$0]); status.manual = true; camera.setManual(shutter: nil, iso: Float(all[$0]))
+            }, follow: { byHand.touch(); camera.setManual(shutter: nil, iso: Float(Self.between(all, $0))) },
+            auto: { byHand.touch(); status.manual = false; camera.setAutoExposure() }, isAuto: !status.manual)
         case .shutter:
             let fit = Self.shutters.filter { $0 >= status.minShutter * 0.99 && $0 <= status.maxShutter * 1.01 }
             let all = fit.isEmpty ? [max(status.shutter, 1e-4)] : fit
             return Marks(labels: all.map { $0 >= 0.3 ? String(format: $0 == 1 ? "%.0f″" : "%.1f″", $0) : "\(Int((1 / $0).rounded()))" },
                          index: Self.nearest(status.shutter, in: all), pick: {
-                status.shutter = all[$0]; status.manual = true; camera.setManual(shutter: all[$0], iso: nil)
-            }, auto: { status.manual = false; camera.setAutoExposure() }, isAuto: !status.manual)
+                byHand.touch(); status.shutter = all[$0]; status.manual = true; camera.setManual(shutter: all[$0], iso: nil)
+            }, follow: { byHand.touch(); camera.setManual(shutter: Self.between(all, $0), iso: nil) },
+            auto: { byHand.touch(); status.manual = false; camera.setAutoExposure() }, isAuto: !status.manual)
         case .exposure:
             let low = Int((max(status.minBias, -3) * 3).rounded(.up)), high = Int((min(status.maxBias, 3) * 3).rounded(.down))
             let all = (min(low, 0)...max(high, 0)).map { Float($0) / 3 }
             let now = all.indices.min { abs(all[$0] - status.bias) < abs(all[$1] - status.bias) } ?? 0
-            return Marks(labels: all.map(Self.evText), index: now, pick: { status.bias = all[$0]; camera.setBias(all[$0]) },
-                         auto: { status.bias = 0; camera.setBias(0) }, isAuto: abs(status.bias) < 0.05)
+            return Marks(labels: all.map(Self.evText), index: now, pick: { turnBias(all[$0]) },
+                         follow: { at in byHand.touch(); let ev = Float(Self.between(all.map(Double.init), at, log: false)); camera.setBias(ev); finder.setBias(status.manual ? 0 : ev) },
+                         auto: { turnBias(0) }, isAuto: abs(status.bias) < 0.05)
         case .format:
             let all = CaptureMode.available(sizes: status.sizes, proRAW: status.proRAW, bayer: status.bayer)
             return Marks(labels: all.map { $0.format == .raw ? "RAW" : ($0.format == .proRAW ? "Pro " : "HEIF ") + "\($0.megapixels)" },
@@ -269,7 +317,7 @@ extension CameraView {
         let marks = marks(dialMode)
         let modes = DialMode.allCases
         let values = DialRing(id: "value-\(dialMode.label)", inner: 133, outer: 206, count: marks.labels.count, index: marks.index, step: -17, rest: 45,
-                              live: dialMode != .format, name: dialMode.name, value: { marks.labels[$0] }, pick: marks.pick) { pen, i, angle, on in
+                              live: dialMode != .format, follow: marks.follow, name: dialMode.name, value: { marks.labels[$0] }, pick: marks.pick) { pen, i, angle, on in
             let away = abs(angle - 45), seen = min(1, max(0, (44 - away) / 8))
             guard seen > 0, marks.labels.indices.contains(i) else { return }
             pen.tick(206, angle, on: on, opacity: seen)

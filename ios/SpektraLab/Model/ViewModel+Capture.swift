@@ -1,6 +1,7 @@
 //  ViewModel+Capture.swift — camera shots: developing them as they are taken, the camera, the viewfinder's film look.
 //  Stored state stays in `ViewModel.swift` (extensions cannot hold it).
 
+import CryptoKit
 import Foundation
 import SwiftUI
 import Metal
@@ -197,7 +198,7 @@ extension ViewModel {
     func viewfinderLUT(roll: String, paper: String? = nil) async -> Data? {
         guard var look = rollRecipe(roll, paper: paper) else { return nil }
         let key = exportLookKey(recipe: look, crop: nil)     // sorted: a plain encode orders `params` anew every time
-        if let cached = viewfinderLUTs[key] { return cached }
+        if let cached = keptLUT(key) { return cached }
         // A shot being developed holds the engine, and so does a photo being opened: the chart waits its turn (another roll
         // picked meanwhile ends the wait).
         while batchExporting || exporting || editor.openingPhotoID != nil {
@@ -271,12 +272,48 @@ extension ViewModel {
                       film, f[mid], f[mid + 1], f[mid + 2], f[top], f[top + 1], f[top + 2])
             }
             viewfinderLUTs[key] = cube
+            if let file = Self.lutFile(key) {
+                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? cube.write(to: file, options: .atomic)
+            }
             frame = nil         // the chart took the engine's one session; the next photo opened makes its own
             return cube
         } catch {
             NSLog("SpektraLab viewfinder LUT: FAILED %@", error.localizedDescription)
             return nil
         }
+    }
+
+    /// The cube for a roll if it was made before, in this run or an earlier one; never develops one.
+    func knownViewfinderLUT(roll: String, paper: String? = nil) -> Data? {
+        rollRecipe(roll, paper: paper).flatMap { keptLUT(exportLookKey(recipe: $0, crop: nil)) }
+    }
+
+    private func keptLUT(_ key: String) -> Data? {
+        if let cached = viewfinderLUTs[key] { return cached }
+        let n = Self.viewfinderLUTSize
+        guard let file = Self.lutFile(key), let data = try? Data(contentsOf: file),
+              data.count == n * n * n * 4 * MemoryLayout<Float>.size else { return nil }
+        viewfinderLUTs[key] = data
+        return data
+    }
+
+    /// Where a cube is kept between runs (the system may clear it): a folder for each build, as another build's engine or
+    /// calibration would draw it differently.
+    private nonisolated static let lutFolder: URL? = {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let built = Bundle.main.executableURL.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+        let all = caches.appending(path: "viewfinder-looks", directoryHint: .isDirectory)
+        let mine = all.appending(path: "\(Int(built?.timeIntervalSince1970 ?? 0))", directoryHint: .isDirectory)
+        for old in (try? FileManager.default.contentsOfDirectory(at: all, includingPropertiesForKeys: nil)) ?? [] where old.lastPathComponent != mine.lastPathComponent {
+            try? FileManager.default.removeItem(at: old)
+        }
+        return mine
+    }()
+
+    private nonisolated static func lutFile(_ key: String) -> URL? {
+        let name = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        return lutFolder?.appending(path: name)
     }
 
     /// Read the developed chart's sample centres into a colour cube.

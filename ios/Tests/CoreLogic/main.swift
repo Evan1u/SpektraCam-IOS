@@ -1081,5 +1081,16 @@ func wallTests() {
     expect(WallLattice.run(around: 0, of: 1) { _ in true } == 0..<1, "a section of one")
 }
 wallTests()
+
+// The back lenses as one camera: a focal length on its zoom (17 Pro: 13, 24, 100 mm, taking over at 1, 2, 8).
+do {
+    let steps = [(mm: 13.0, factor: 1.0), (mm: 24.0, factor: 2.0), (mm: 100.0, factor: 8.0)]
+    func z(_ mm: Double) -> Double { FusedZoom.factor(mm, steps: steps) }
+    expect(z(10) == 1 && z(13) == 1 && z(24) == 2 && z(100) == 8 && z(200) == 16, "each lens at its own focal length")
+    expect(abs(z(48) - 4) < 1e-9, "2x the main camera is its sensor's own 2x \(z(48))")
+    expect(z(23.99) < 2 && z(99.99) < 8, "the next lens not before its length")
+    let all = stride(from: 13.0, through: 400, by: 0.25).map(z)
+    expect(zip(all, all.dropFirst()).allSatisfy { $0 <= $1 && $1 / $0 < 1.03 }, "no step back and no jump on the way")
+}
 print(failures == 0 ? "core logic: \(checks) checks passed" : "core logic: \(failures) of \(checks) checks FAILED")
 exit(failures == 0 ? 0 : 1)

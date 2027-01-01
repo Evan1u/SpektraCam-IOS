@@ -22,6 +22,9 @@ struct FilmPaperDial: View {
     @Binding var open: Bool
     let pickFilm: (String) -> Void
     let pickPaper: (String) -> Void
+    /// Films and papers as the finger passes them, before one is picked.
+    var passFilm: ((String) -> Void)?
+    var passPaper: ((String) -> Void)?
     let all: () -> Void
 
     var body: some View {
@@ -69,6 +72,7 @@ struct FilmPaperDial: View {
 
     private var filmRing: DialRing {
         DialRing(id: "film", inner: 164 * grow, outer: 240 * grow, count: films.count, index: film, step: -25, rest: 126, live: false,
+                 follow: passFilm.map { pass in { at in pass(films[min(max(Int(at.rounded()), 0), films.count - 1)].id) } },
                  name: String(localized: "胶卷"), value: { films[$0].name }, pick: { pickFilm(films[$0].id) }) { pen, i, angle, on in
             let pen = pen.grown(grow)
             let (big, seen) = Self.near(angle, (126, 25))
@@ -85,6 +89,7 @@ struct FilmPaperDial: View {
 
     private var paperRing: DialRing {
         DialRing(id: "paper", inner: 84 * grow, outer: 164 * grow, count: papers.count, index: paper, step: -34, rest: 135, live: false,
+                 follow: passPaper.map { pass in { at in pass(papers[min(max(Int(at.rounded()), 0), papers.count - 1)].id) } },
                  name: String(localized: "相纸"), value: { papers[$0].name }, pick: { pickPaper(papers[$0].id) }) { pen, i, angle, on in
             let pen = pen.grown(grow)
             let (big, seen) = Self.near(angle, (135, 34))
