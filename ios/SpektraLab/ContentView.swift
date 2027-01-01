@@ -244,7 +244,10 @@ struct EditorView: View {
             UndoButtons(model: model)
             .labGlassInteractive(in: Capsule())
 
-            Button { showingExport = true } label: {
+            Button {
+                if let tool = model.editor.edgeAside { model.setEdgeAside(false, for: tool) }     // the file has its edge
+                showingExport = true
+            } label: {
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(.subheadline, weight: .semibold))
                     .frame(width: 40, height: 40)

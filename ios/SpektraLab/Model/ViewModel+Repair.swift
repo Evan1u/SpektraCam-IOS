@@ -11,7 +11,6 @@ extension ViewModel {
     /// Why nothing can be repaired on this photo now, or nil.
     var repairRefusal: String? {
         if recipe.noFilm == true { return String(localized: "无胶片时不能用：先选一款胶片。") }
-        if filmBorderEnabled { return String(localized: "开着片边时不能用：先关掉片边，修好后再打开。") }
         if originalData == nil { return String(localized: "照片还在载入。") }
         return nil
     }
@@ -26,7 +25,7 @@ extension ViewModel {
 
     /// A new repair where a finger was, on the photograph: a tap's one point or a stroke's, as the panel is set.
     func addRepair(_ points: [MaskPoint]) {
-        guard let first = points.first, let source = editor.photograph else { return }
+        guard let first = points.first, let source = editor.photograph, !editor.edgeMoving else { return }
         if let why = repairRefusal { editor.repairNote = why; return }
         guard (recipe.repairs?.count ?? 0) < Repairs.maxSpots else {
             editor.repairNote = String(localized: "已经到 \(Repairs.maxSpots) 个修复点了。")

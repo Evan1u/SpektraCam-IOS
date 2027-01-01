@@ -418,6 +418,12 @@ extension ViewModel {
                                   pair: editingIsPair,
                                   stamp: editor.stamp,
                                   cameraEV: editingPhoto?.cameraEV)
+        if !filmBorderEnabled, currentRecipe.filmBorderEnabled {       // put aside by a tool: as a look without an edge
+            var bare = currentRecipe
+            bare.filmBorderEnabled = false
+            delta = bare.engineDelta(filmName: currentFilmName, frameNumber: editingPhoto?.frameNumber ?? 12, imageAspect: naturalAspect,
+                                     pair: editingIsPair, stamp: editor.stamp, cameraEV: editingPhoto?.cameraEV)
+        }
         // The live tier at the preview size the photo was decoded at (Settings › 预览尺寸).
         delta["preview_long_edge"] = .number(Double(ImageDecoder.previewLongEdge))
         // A slide with HDR on develops stretched, with one grain seed for both renditions (`HDRSlide`).

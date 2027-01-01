@@ -7644,38 +7644,6 @@
         }
       }
     },
-    "开着片边时不能用：先关掉片边，修好后再打开。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not available with the film edge on: turn it off, repair, then turn it back on."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开着片边时不能用：先关掉片边，修好后再打开。"
-          }
-        }
-      }
-    },
-    "开着片边时不能用：先关掉片边，校正后再打开。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not available with the film edge on: turn the edge off, correct, then turn it back on."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开着片边时不能用：先关掉片边，校正后再打开。"
-          }
-        }
-      }
-    },
     "开着片边时，画幅跟片边的片幅走。": {
       "localizations": {
         "en": {

@@ -37,10 +37,15 @@ extension CameraView {
             let size = g.size, s = size.width / 440
             // 3:4 under the top strip; a short phone gives the picture what the strip and the foot leave.
             let height = min(size.width * 4 / 3, max(size.height - 340 * s, 200))
+            let box = CGSize(width: height * 3 / 4, height: height), edge = liveEdge(box)
             ZStack(alignment: .topLeading) {
+                // The same views with the film edge and without: another branch would start the preview anew.
                 AnyView(viewfinderBox())
                     .environment(\.colorScheme, .dark)
-                    .frame(width: height * 3 / 4, height: height)
+                    .frame(width: (edge?.finder ?? box).width, height: (edge?.finder ?? box).height)
+                    .mask { RoundedRectangle(cornerRadius: edge?.corner ?? 0).frame(width: (edge?.frame ?? box).width, height: (edge?.frame ?? box).height) }
+                    .frame(width: box.width, height: box.height)
+                    .background { edge }
                     .overlay(alignment: .bottomTrailing) {
                         if front && status.turnsFraming { frameTurnButton.padding(8).finderClear("frame", $finderControls) }
                     }
@@ -108,6 +113,12 @@ extension CameraView {
 
     static func evText(_ ev: Float) -> String {
         abs(ev) < 0.05 ? "0" : String(format: abs(ev - ev.rounded()) < 0.05 ? "%+.0f" : "%+.1f", ev)
+    }
+
+    /// The film edge round the live picture; nil where a shot gets none, or one that cannot be drawn here.
+    private func liveEdge(_ box: CGSize) -> LiveFilmEdge? {
+        guard filmEdge, !noFilm, !videoMode, !finderLandscape, let look = model.shotRecipe(roll, paper: rollPaper) else { return nil }
+        return LiveFilmEdge(look: look, film: model.filmName(for: look.filmStock), monochrome: model.catalog.isMonochrome(look.filmStock), box: box)
     }
 
     /// 片边 on or off for the next shots: filled while on.

@@ -18,7 +18,6 @@ extension ViewModel {
     /// Why the eyedropper cannot be used on this photo now, or nil.
     var neutralRefusal: String? {
         if recipe.noFilm == true { return String(localized: "无胶片时不能用：先选一款胶片。") }
-        if filmBorderEnabled { return String(localized: "开着片边时不能用：先关掉片边，校正后再打开。") }
         if frame == nil { return String(localized: "照片还在载入。") }
         return nil
     }
@@ -26,6 +25,7 @@ extension ViewModel {
     /// A tap at `n` (normalised, top-left) of the picture shown: the frame there, already through the current
     /// balance, made grey on top of it.
     func pickNeutral(at n: CGPoint) {
+        guard !editor.edgeMoving else { return }        // the bare photograph is not there yet
         pickingNeutral = false
         if let why = neutralRefusal { neutralNote = why; return }
         guard let c = frame?.sample(at: n) else { neutralNote = String(localized: "请点在照片上。"); return }

@@ -136,6 +136,11 @@ final class EditorSessionStore {
     /// The large develops being made (`largeDevelop`), by photo.
     @ObservationIgnored var largeDevelops: [UUID: Task<UIImage?, Never>] = [:]
 
+    /// A tool that places things on the bare photograph (修复, 白平衡's eyedropper) is open and has the film edge put aside:
+    /// the look keeps its edge, the picture is developed without it until the tool closes (`ViewModel.setEdgeAside`).
+    var edgeAside: String?
+    /// The picture is on its way from one to the other: nothing may be placed on it yet.
+    @ObservationIgnored var edgeMoving = false
     /// The eyedropper is out: the next tap on the picture is a grey to balance on.
     var pickingNeutral = false
     /// 修复 is open: one finger on the picture is its own.

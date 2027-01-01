@@ -165,7 +165,8 @@ extension ViewModel {
 
     var lensAmount: Double { recipe.lensAmount ?? 1 }
 
-    var filmBorderEnabled: Bool { recipe.filmBorderEnabled }
+    /// As the picture is developed now: a tool may have put the look's edge aside.
+    var filmBorderEnabled: Bool { recipe.filmBorderEnabled && editor.edgeAside == nil }
 
     var overscanFormat: String { recipe.overscanFormat }
 
@@ -351,6 +352,7 @@ extension ViewModel {
     /// returning never waits for a second render.
     func closeEditor() {
         guard let id = editingPhotoID else { return }
+        (editor.edgeAside, editor.edgeMoving) = (nil, false)
         // An edit made in the last 0.6 s before closing becomes its history step now (it was dropped otherwise).
         settleTask?.cancel()
         settle()

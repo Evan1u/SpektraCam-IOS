@@ -27,6 +27,18 @@ extension ViewModel {
     /// (`respond` reloads it): the engine refuses a crop that is not the format's.
     func setFilmBorderEnabled(_ enabled: Bool) { edit { $0.filmBorderEnabled = enabled } }
 
+    /// `tool` works on the bare photograph: the film edge goes while it is open and comes back when it closes. Not an
+    /// edit — the look keeps its edge, undo and the saved photo know nothing of it.
+    func setEdgeAside(_ on: Bool, for tool: String) {
+        // Another tool may have taken over before the one left says so.
+        guard on ? editor.edgeAside != tool : editor.edgeAside == tool else { return }
+        let before = filmBorderEnabled
+        editor.edgeAside = on ? tool : nil
+        guard filmBorderEnabled != before, editingPhotoID != nil, originalData != nil, !exporting else { return }
+        editor.edgeMoving = true
+        reloadPreviewForFilmEffect()
+    }
+
     /// Pick an explicit gate, or automatic matching against the photograph.
     func setOverscanFormat(_ id: String) {
         guard id == FilmGateCatalog.automaticID || FilmGateCatalog.gate(id: id) != nil else { return }
@@ -102,7 +114,7 @@ extension ViewModel {
                 }
             }
             self.effectReloadRunning = false
-            if self.effectReloadNeeded { self.reloadPreviewForFilmEffect() }
+            if self.effectReloadNeeded { self.reloadPreviewForFilmEffect() } else { self.editor.edgeMoving = false }
         }
     }
 

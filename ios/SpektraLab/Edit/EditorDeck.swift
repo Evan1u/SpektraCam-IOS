@@ -164,7 +164,7 @@ extension EditTool {
                  modified: { $0.recipe.sceneBalance != nil },
                  reset: { m in m.edit { $0.sceneBalance = nil }; m.neutralNote = nil },
                  panel: { m, _ in AnyView(ToolScroll {
-                     Button { m.neutralNote = m.neutralRefusal; if m.neutralRefusal == nil { m.pickingNeutral.toggle() } } label: {
+                     Button { m.neutralNote = m.neutralRefusal; if m.neutralRefusal == nil { m.setEdgeAside(true, for: "neutral"); m.pickingNeutral.toggle() } } label: {
                          Label(m.pickingNeutral ? String(localized: "点画面里应该是灰色或白色的地方…") : String(localized: "吸管：点一块灰色或白色"),
                                systemImage: "eyedropper")
                              .font(.subheadline.weight(.semibold))
@@ -176,7 +176,7 @@ extension EditTool {
                      .foregroundStyle(Color.labCream)
                      Note(m.neutralNote ?? (m.recipe.sceneBalance.map { String(localized: "当前：") + SceneBalance.describe($0) }
                           ?? String(localized: "在胶片曝光之前校正白平衡，像冲洗前给底片加色温滤镜。点白墙、灰卡、白纸这类本该无色的地方；可以多点几次叠加。")))
-                 }) }),
+                 }.onDisappear { m.setEdgeAside(false, for: "neutral") }) }),
         EditTool(id: "decode", title: String(localized: "解码曲线"), stage: .develop,
                  modified: { !$0.sceneCurve.isIdentity },
                  reset: { $0.setSceneCurve(CurveSet()) },
