@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 struct EditorView: View {
     @Environment(ViewModel.self) var model
     @Environment(\.labWindowSize) var windowSize
+    @Environment(\.labTrailingInset) var trailingInset
     @State var showingExport = false
     @State var showingDiagnostics = false
     @State var stage: EditStage = .film

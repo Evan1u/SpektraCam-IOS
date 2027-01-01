@@ -54,10 +54,15 @@ struct FilmPaperDial: View {
         }
     }
 
-    /// 1 for the two marks beside the chosen one, gone two marks away: what stands half off the page is not drawn.
+    /// `on`: 1 for the chosen mark, 0 for the two beside it. `seen`: gone two marks away.
     private static func near(_ angle: Double, _ ring: (rest: Double, step: Double)) -> (on: Double, seen: Double) {
         let away = abs(angle - ring.rest) / ring.step
         return (max(0, 1 - away), min(1, max(0, (1.7 - away) / 0.6)))
+    }
+
+    /// 1 while something this many degrees to either side of its middle is all on the page, fading as an edge cuts it.
+    private static func whole(_ angle: Double, _ half: Double) -> Double {
+        min(1, max(0, 1 + (min(angle, 90 - angle) - half) / 3))
     }
 
     private var filmRing: DialRing {
@@ -67,24 +72,28 @@ struct FilmPaperDial: View {
             guard seen > 0, films.indices.contains(i) else { return }
             let f = films[i]
             if let tint = f.tint {
-                pen.filmRoll(186, angle, turn: angle - 90, size: 0.85 + 0.25 * big, tint: tint, opacity: (0.6 + 0.4 * big) * seen)
+                pen.filmRoll(186, angle, turn: angle - 90, size: 0.85 + 0.25 * big, tint: tint, opacity: (0.6 + 0.4 * big) * seen * Self.whole(angle, 6))
             }
+            let fit = 19 + 8.5 * big
             let size = f.name.count > 13 ? 12.5 + 2.5 * big : 14 + 4 * big
-            pen.arc(f.name, 221, angle, font: DialType.serif(size, medium: on), (on ? Color.labCream : .labDim).opacity(seen), fit: 19 + 8.5 * big)
+            pen.arc(f.name, 221, angle, font: DialType.serif(size, medium: on), (on ? Color.labCream : .labDim).opacity(seen * Self.whole(angle, fit / 2)), fit: fit)
         }
     }
 
     private var paperRing: DialRing {
-        DialRing(id: "paper", inner: 84, outer: 164, count: papers.count, index: paper, step: -43, rest: 50, live: false,
+        DialRing(id: "paper", inner: 84, outer: 164, count: papers.count, index: paper, step: -34, rest: 45, live: false,
                  name: String(localized: "相纸"), value: { papers[$0].name }, pick: { pickPaper(papers[$0].id) }) { pen, i, angle, on in
-            let (big, seen) = Self.near(angle, (50, 43))
+            let (big, seen) = Self.near(angle, (45, 34))
             guard seen > 0, papers.indices.contains(i) else { return }
             let p = papers[i]
             if let tint = p.tint {
-                pen.print(112, angle, turn: angle - 90, size: 0.8 + 0.2 * big, tint: tint, opacity: (0.6 + 0.4 * big) * seen)
+                pen.print(112, angle, turn: angle - 90, size: 0.8 + 0.2 * big, tint: tint, opacity: (0.6 + 0.4 * big) * seen * Self.whole(angle, 9))
             }
+            // Beside the chosen paper there is room for a print, not for its name: that comes as the print nears the middle.
+            let fit = 18 + 32 * big, named = min(1, big / 0.4) * Self.whole(angle, fit / 2)
+            guard named > 0 else { return }
             let size = p.name.count > 14 ? 11 + 2.5 * big : 12 + 3.5 * big
-            pen.arc(p.name, 152, angle, font: DialType.serif(size, medium: on), (on ? Color.labCream : .labDim).opacity(seen), fit: 34 + 16 * big)
+            pen.arc(p.name, 152, angle, font: DialType.serif(size, medium: on), (on ? Color.labCream : .labDim).opacity(named), fit: fit)
         }
     }
 }
@@ -130,6 +139,11 @@ extension ViewModel {
 
 /// What a film is good for, in words that need no knowledge of film.
 enum FilmWords {
+    /// For the narrow place between the dials: Chinese breaks after its commas, not inside a word.
+    static func narrow(_ id: String, _ stock: Stock?) -> String {
+        line(id, stock).replacingOccurrences(of: "，", with: "，\n")
+    }
+
     static func line(_ id: String, _ stock: Stock?) -> String {
         switch id {
         case "": String(localized: "不套胶片，直接存普通照片")

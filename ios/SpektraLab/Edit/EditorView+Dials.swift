@@ -91,7 +91,8 @@ extension EditorView {
                 }
             }
         }
-        .ignoresSafeArea(.container)
+        // To the screen's own corners; on the folded Duo beside its status strip, which would cover the tools dial.
+        .ignoresSafeArea(.container, edges: LabLayout.cameraInStrip(width: windowSize.width, trailing: trailingInset) ? [.top, .bottom, .leading] : .all)
         .background(Color.labInk.ignoresSafeArea())
         .animation(.smooth(duration: 0.3), value: openTool)
         .sheet(isPresented: $showingExport) {
@@ -286,7 +287,7 @@ private struct EditorLine: View {
     var body: some View {
         Group {
             if film {
-                Text(FilmWords.line(model.editor.noFilm ? "" : model.filmStock, model.catalog.stock(model.filmStock)))
+                Text(FilmWords.narrow(model.editor.noFilm ? "" : model.filmStock, model.catalog.stock(model.filmStock)))
                     .lineLimit(3).minimumScaleFactor(0.8).multilineTextAlignment(.center)
                     .frame(width: 114 * scale, height: 50 * scale)      // what the closed dial on the right leaves
             } else {

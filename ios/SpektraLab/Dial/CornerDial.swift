@@ -105,11 +105,14 @@ struct DialPen {
         draw(&c)
     }
 
-    /// A straight word. `turn` 0 is upright.
+    /// A straight word. `turn` 0 is upright. `fit`: the points it may take; a longer one is set smaller.
     func word(_ text: String, _ radius: CGFloat, _ angle: Double, turn: Double = 0, size: CGFloat, medium: Bool = false,
-              _ colour: Color = .labCream, anchor: UnitPoint = .center) {
+              _ colour: Color = .labCream, anchor: UnitPoint = .center, fit: CGFloat = .infinity) {
+        let word = ctx.resolve(Text(text).font(.system(size: size, weight: medium ? .medium : .regular)).foregroundStyle(colour))
+        let small = fit == .infinity ? 1 : min(1, fit / max(word.measure(in: CGSize(width: 400, height: 100)).width, 1))
         at(radius, angle, turn: turn) {
-            $0.draw(Text(text).font(.system(size: size, weight: medium ? .medium : .regular)).foregroundStyle(colour), at: .zero, anchor: anchor)
+            $0.scaleBy(x: small, y: small)
+            $0.draw(word, at: .zero, anchor: anchor)
         }
     }
 
@@ -200,7 +203,11 @@ struct CornerDial: View {
             .sensoryFeedback(.selection, trigger: ticks) { _, _ in haptics }
             // A mark picked elsewhere (the list of all films, the meter), or the pick taken up: the dial goes by it again.
             .onChange(of: rings.map { "\($0.id)\($0.index)" }) { _, _ in if turn == nil { held = [:] } }
-            .onChange(of: rings.map(\.id)) { _, _ in turn = nil; held = [:] }
+            // The inner ring swaps the outer one while the finger is still on it: only what has gone is let go.
+            .onChange(of: rings.map(\.id)) { _, now in
+                if let t = turn, !now.contains(t.ring) { turn = nil }
+                held = held.filter { now.contains($0.key) }
+            }
             .task(id: held.isEmpty || turn != nil) {
                 // A pick that was refused: back to what is so.
                 guard turn == nil, !held.isEmpty, (try? await Task.sleep(for: .seconds(0.9))) != nil else { return }

@@ -219,21 +219,7 @@ struct DecodeCurvePanel: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            VStack(spacing: 4) {
-                ForEach(CurveChannel.allCases) { c in
-                    Button { channel = c } label: {
-                        Text(c.tab)
-                            .font(.system(.caption2, weight: channel == c ? .semibold : .medium))
-                            .lineLimit(1).minimumScaleFactor(0.6)
-                            .foregroundStyle(channel == c ? Color.labCream : Color.labDim)
-                            .frame(width: 44, height: 24)
-                            .background(channel == c ? Color.labTint(0.1) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(channel == c ? .isSelected : [])
-                }
-            }
+            CurveTabs(channel: $channel, height: 27)
             CurveEditor(curve: Binding(get: { model.sceneCurve[channel] },
                                        set: { var c = model.sceneCurve; c[channel] = $0; model.setSceneCurve(c) }),
                         tint: channel.tint)

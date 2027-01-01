@@ -78,7 +78,7 @@ extension CameraView {
         let s = size.width / 440
         return Group {
             if openDial == .film {
-                Text(FilmWords.line(roll, model.catalog.stock(roll)))
+                Text(FilmWords.narrow(roll, model.catalog.stock(roll)))
                     .font(.system(size: 13 * s))
                     .lineLimit(3).minimumScaleFactor(0.8).multilineTextAlignment(.center)
                     .frame(width: 114 * s, height: 50 * s)      // what the closed dial on the right leaves
@@ -237,8 +237,9 @@ extension CameraView {
             guard seen > 0, marks.labels.indices.contains(i) else { return }
             pen.tick(206, angle, on: on, opacity: seen)
             if i > 0 { pen.tick(206, angle - 8.5, on: false, opacity: seen) }
-            pen.word(marks.labels[i], 179, angle, turn: angle - 180, size: on ? 18 : 15, medium: on,
-                     (on ? Color.labCream : .labDim).opacity(seen), anchor: .leading)
+            // "HEIF 48" is longer than the ring is wide.
+            pen.word(marks.labels[i], dialMode == .format ? 184 : 179, angle, turn: angle - 180, size: on ? 18 : 15, medium: on,
+                     (on ? Color.labCream : .labDim).opacity(seen), anchor: .leading, fit: dialMode == .format ? 47 : 44)
         }
         let kinds = DialRing(id: "mode", inner: 84, outer: 133, motion: .stands, count: modes.count, index: dialMode.rawValue, step: 16.5, rest: 102,
                              name: String(localized: "相机设置"), value: { modes[$0].name }, pick: { dialMode = modes[$0] }) { pen, i, angle, on in

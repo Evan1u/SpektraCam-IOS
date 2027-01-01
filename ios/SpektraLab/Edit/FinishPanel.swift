@@ -12,6 +12,7 @@ struct FinishPanel: View {
     private var tool: FinishTool { fixedTool ?? chosenTool }
     @State private var hue: HSLHue = .red
     @State private var channel: CurveChannel = .rgb
+    @Environment(\.labDeckSidebar) private var sidebar
     @State private var zone: ColorBalance.Zone = .master
     @State private var output: ChannelMixer.Channel = .red
 
@@ -151,24 +152,10 @@ struct FinishPanel: View {
 
     private var curvePanel: some View {
         HStack(spacing: 10) {
-            VStack(spacing: 4) {
-                ForEach(CurveChannel.allCases) { c in
-                    Button { channel = c } label: {
-                        Text(c.tab)
-                            .font(.system(.caption2, weight: channel == c ? .semibold : .medium))
-                            .lineLimit(1).minimumScaleFactor(0.6)
-                            .foregroundStyle(channel == c ? Color.labCream : Color.labDim)
-                            .frame(width: 44, height: 26)
-                            .background(channel == c ? Color.labTint(0.1) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(channel == c ? .isSelected : [])
-                }
-                Spacer(minLength: 0)
-            }
-            CurveEditor(curve: bind(\.curves[channel]), tint: channel.tint)
-                .aspectRatio(1, contentMode: .fit)
+            CurveTabs(channel: $channel, height: 34)
+            // As wide as the panel lets it be; square where the deck is a tall column.
+            let plot = CurveEditor(curve: bind(\.curves[channel]), tint: channel.tint)
+            if sidebar { plot.aspectRatio(1, contentMode: .fit) } else { plot.frame(maxWidth: 480) }
             Spacer(minLength: 0)
         }
     }
@@ -322,6 +309,32 @@ struct FinishSlider: View {
 }
 
 // MARK: - the curve
+
+/// The curve's channels, one under the other beside the plot.
+struct CurveTabs: View {
+    @Binding var channel: CurveChannel
+    let height: CGFloat
+    /// "Brightness" whole at 12 pt, and wider as the text grows.
+    @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 76
+
+    var body: some View {
+        VStack(spacing: 4) {
+            ForEach(CurveChannel.allCases) { c in
+                Button { channel = c } label: {
+                    Text(c.tab)
+                        .font(.system(.caption, weight: channel == c ? .semibold : .medium))
+                        .lineLimit(1).fixedSize()
+                        .foregroundStyle(channel == c ? Color.labCream : Color.labDim)
+                        .frame(width: width, height: height)
+                        .background(channel == c ? Color.labTint(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(channel == c ? .isSelected : [])
+            }
+        }
+    }
+}
 
 struct CurveEditor: View {
     @Binding var curve: Curve
