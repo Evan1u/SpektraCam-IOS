@@ -81,8 +81,8 @@ extension CameraView {
                 Text(FilmWords.line(roll, model.catalog.stock(roll)))
                     .font(.system(size: 13 * s))
                     .lineLimit(3).minimumScaleFactor(0.8).multilineTextAlignment(.center)
-                    .frame(width: 130 * s, height: 50 * s)      // what the closed dial on the right leaves
-                    .dialSpot(299, 120, in: size)
+                    .frame(width: 114 * s, height: 50 * s)      // what the closed dial on the right leaves
+                    .dialSpot(283, 121, in: size)
             } else {
                 HStack(spacing: 12 * s) {
                     Text(shutterText(status.shutter).replacingOccurrences(of: " s", with: status.shutter >= 0.5 ? " s" : "")).fontWeight(.medium)
@@ -96,7 +96,7 @@ extension CameraView {
                 .contentShape(Rectangle())
                 .onTapGesture { openDial = .camera }
                 .accessibilityElement(children: .combine)
-                .dialSpot(openDial == nil ? 220 : 120, openDial == nil ? 112 : 134, in: size)
+                .dialSpot(openDial == nil ? 220 : 160, openDial == nil ? 112 : 134, in: size)
             }
         }
         .foregroundStyle(Color.labCream)
