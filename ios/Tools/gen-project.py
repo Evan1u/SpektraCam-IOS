@@ -151,7 +151,8 @@ DEBUG = {"SWIFT_OPTIMIZATION_LEVEL": "-O",              # the build on the owner
          "GCC_OPTIMIZATION_LEVEL": "2",                 # the engine's C++ at -O0 is far too slow even to debug
          "ONLY_ACTIVE_ARCH": "YES", "CODE_SIGNING_ALLOWED": "YES", "OTHER_CODE_SIGN_FLAGS": "--deep"}
 RELEASE = {"SWIFT_OPTIMIZATION_LEVEL": "-O", "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym",
-           "SWIFT_COMPILATION_MODE": "wholemodule", "ONLY_ACTIVE_ARCH": "NO"}
+           "SWIFT_COMPILATION_MODE": "wholemodule", "ONLY_ACTIVE_ARCH": "NO",
+           "MTL_ENABLE_DEBUG_INFO": "NO"}               # its source info carries the build Mac's folder names
 
 SHARED_SETTINGS = {
     "SWIFT_VERSION": "6.0", "SWIFT_STRICT_CONCURRENCY": "complete",

@@ -13,10 +13,13 @@ if [ ! -d engine ]; then
   echo "==> Film engine (SpektraLab 2.5.0)"
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
-  git init -q "$tmp/src"
-  git -C "$tmp/src" fetch -q --depth 1 "$ENGINE_REPO" "$ENGINE_COMMIT"
+  git init -q "$tmp/src"                      # only the engine/ folder: about 45 MB of upstream's 320
+  git -C "$tmp/src" remote add origin "$ENGINE_REPO"
+  git -C "$tmp/src" sparse-checkout set --no-cone /engine/
+  git -C "$tmp/src" fetch -q --depth 1 --filter=blob:none origin "$ENGINE_COMMIT"
+  git -C "$tmp/src" -c advice.detachedHead=false checkout -q FETCH_HEAD
   mkdir "$tmp/out"
-  git -C "$tmp/src" archive FETCH_HEAD engine | tar -x -C "$tmp/out"
+  mv "$tmp/src/engine" "$tmp/out/engine"
   python3 tools/apply-ios-patch.py "$tmp/out/engine"
   echo "$want" > "$tmp/out/$mark"
   mv "$tmp/out/engine" engine                 # only a complete, patched engine gets here
