@@ -3,6 +3,22 @@
 每个版本更新了什么。安装和下载见 [README](README.md) 与 [Releases](../../releases)。
 What changed in each version. See the [README](README.en.md) and [Releases](../../releases) to install.
 
+## Dial edition 1.0.0 (Build 26) · 2027-01-01
+
+拨盘版的第一个版本，基于 Spektra Cam 2.2.5。下面更早的版本都是 HLyu3 的原版。
+- **拍摄页**：相机参数、胶片和相纸、焦段都改成角落里的拨盘，不用时缩小；胶片有图标和大白话说明；片边直接显示在取景画面上，可以一键关掉。
+- **照片和编辑**：点照片直接进编辑；光线、冷暖、对比、颜色、颗粒用拨盘调；不再有星级。
+- **外观**：默认浅色，深色在设置里；新图标。
+- **镜头和参数**：换焦段更连贯，画面跟着手指变（还没有在很多机型上试过）。
+- **检查更新**改为读取这个仓库，App 的标识也换了，可以和原版同时安装。
+
+The first version of the dial edition, based on Spektra Cam 2.2.5. The older versions below are HLyu3's original app.
+- **Filming page**: camera settings, film and paper, and focal length are dials in the corners that shrink when not in use; films have icons and plain words; the film edge shows live, with a button to turn it off.
+- **Photos and editing**: a tapped photo opens straight in the editor; light, warmth, contrast, color and grain are on a dial; star ratings are gone.
+- **Look**: light by default, dark in Settings; a new icon.
+- **Lenses and settings**: zooming across lenses is more continuous and the picture follows the finger (not yet tried on many phones).
+- **Update check** reads this repository, and the app has its own id, so it can sit beside the original.
+
 ## 2.2.5（Build 25）· 2026-12-28
 
 这一版换上了上游正式版 2.5.0 的胶片引擎，底片页的缩放重做，开着片边也能全尺寸导出，还修了很多问题。

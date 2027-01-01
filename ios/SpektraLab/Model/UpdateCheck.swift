@@ -12,13 +12,13 @@ final class UpdateCheck: ObservableObject {
     static let enabledKey = "SpektraLab.checkUpdates"
     private static let checkedKey = "SpektraLab.updateCheckedAt"
     private static let skippedKey = "SpektraLab.skippedVersion"
-    private static let source = URL(string: "https://raw.githubusercontent.com/HLyu3/SpektraCam/main/source.json")!
+    private static let source = URL(string: "https://raw.githubusercontent.com/Evan1u/SpektraCam-IOS/main/source.json")!
     private static let interval: TimeInterval = 12 * 3600
 
     struct Release: Equatable {
         let version: String
         let notes: String
-        var page: URL { URL(string: "https://github.com/HLyu3/SpektraCam/releases/tag/v\(version)")! }
+        var page: URL { URL(string: "https://github.com/Evan1u/SpektraCam-IOS/releases/tag/v\(version)")! }
     }
 
     /// A newer version, not skipped — what the library's banner shows.

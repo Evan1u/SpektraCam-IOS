@@ -4,7 +4,13 @@ Spektra Cam is an iPhone / iPad app (`ios/`) that develops photos through upstre
 (`engine/`, C++ / Metal, gitignored, GPL-3). How it is put together: `ARCHITECTURE.md`. The engine's own design
 and traps are upstream's: https://github.com/JamesQiu2005/SpektraLab.
 
+**Asked to install the app on someone's iPhone? Follow `INSTALL.md`, not this file.**
+
+This repository is a modified fork of HLyu3/SpektraCam 2.2.5 (the dial interface, `ios/SpektraLab/Dial/`).
+
 ## Build
+
+`tools/install-on-iphone.sh` does all of this for a phone; `tools/make-ipa.sh` makes the release IPA. By hand:
 
 1. Engine: `git -C <upstream clone> archive <release commit> engine | tar -x`, then
    `python3 tools/apply-ios-patch.py engine` (refuses an already patched tree). LibRaw 0.22.2:
@@ -16,6 +22,14 @@ and traps are upstream's: https://github.com/JamesQiu2005/SpektraLab.
    id clears it). `SPEKTRAFILM_CAMERA_CONTROL=1` adds the Camera Control pair.
 4. `xcodebuild -project ios/SpektraLab.xcodeproj -scheme SpektraLab -destination 'id=<device>' -allowProvisioningUpdates
    build`, then `xcrun devicectl device install app …`.
+
+## Release
+
+1. `VERSION, BUILD` in `ios/Tools/gen-project.py`, a `CHANGELOG.md` entry, and a new first entry in `source.json` `versions`.
+2. `tools/make-ipa.sh`; put the size it prints in `source.json`.
+3. Merge to `main`, tag `v<version>` there, and attach the IPA to the GitHub release. The app's update check reads
+   `source.json` on `main` and opens that tag's release page, so merge and release together.
+4. Never commit a team id, a signed app or anyone's bundle id.
 
 ## Rules
 
