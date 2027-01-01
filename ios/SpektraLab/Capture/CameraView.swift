@@ -77,6 +77,8 @@ struct CameraView: View {
     @State var focal: Double = 24
     /// A glide between stops waiting to hand over to the next lens (`glide(to:)`).
     @State var glideTask: Task<Void, Never>?
+    /// The lens a glide zooms in on until the next one takes over (`lens` already names that one).
+    @State var glidingFrom: CameraController.Lens.ID?
     /// The focal length when a pinch or a drag along the lens stops began: stepless zoom.
     @State var dialFrom: Double?
     /// Counts stops a hand zoom has reached (a tick each, `handZoom`).

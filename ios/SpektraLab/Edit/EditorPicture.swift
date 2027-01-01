@@ -172,6 +172,16 @@ extension EditorView {
 
     /// One finger moves the zoomed picture, or two, which may spread at the same time.
     func dragged(_ pan: UIPanGestureRecognizer, in area: CGSize) {
+        // From the screen's left edge: back, as everywhere on the phone. First out of an open tool, then to the photos.
+        if dialled, !handlesOnPicture, !model.pickingRepair, !model.exporting {
+            let by = pan.translation(in: nil)
+            if pan.location(in: nil).x - by.x < 36 {
+                if pan.state == .ended, by.x > 60 || pan.velocity(in: nil).x > 500, by.x > abs(by.y) {
+                    if openTool != nil { closeTool() } else { model.closeEditor() }
+                }
+                return
+            }
+        }
         switch pan.state {
         case .began, .changed:
             guard !model.showingOriginal else { return }

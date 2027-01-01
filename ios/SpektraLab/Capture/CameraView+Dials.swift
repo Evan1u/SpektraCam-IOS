@@ -280,13 +280,27 @@ extension CameraView {
 
     // MARK: the focal length
 
+    /// A focal length's place among the stops, 0 at the first: even doublings are even steps between two of them.
+    private static func dialPlace(of mm: Double, in stops: [Int]) -> Double {
+        guard stops.count > 1, mm > Double(stops[0]) else { return 0 }
+        guard let next = stops.firstIndex(where: { Double($0) > mm }) else { return Double(stops.count - 1) }
+        let a = Double(stops[next - 1])
+        return Double(next - 1) + log(mm / a) / log(Double(stops[next]) / a)
+    }
+
     private func focalDial(_ s: CGFloat) -> some View {
-        let labels: [String], index: Int, live: String, unit: String, pick: (Int) -> Void
+        let labels: [String], index: Int, place: Double?, live: String, unit: String, pick: (Int) -> Void, follow: (Double) -> Void
         if front {
             let all = status.frontZooms, top = all.last ?? 1
             labels = all.count > 1 ? all.map { String(format: "%.1f", $0 / top).replacingOccurrences(of: ".0", with: "") } : ["1"]
             index = all.firstIndex { abs(frontZoom - $0) < 0.01 } ?? max(labels.count - 1, 0)
             (live, unit) = (String(localized: "前置"), "")
+            place = nil
+            follow = { at in
+                guard all.count > 1 else { return }
+                let i = min(max(Int(at), 0), all.count - 2)
+                camera.setZoom(all[i] * pow(all[i + 1] / all[i], at - Double(i)))
+            }
             pick = { i in
                 guard all.indices.contains(i) else { return }
                 frontZoom = all[i]
@@ -294,16 +308,22 @@ extension CameraView {
             }
         } else {
             let all = stops.isEmpty ? [24] : stops
-            let now = all.firstIndex { $0 == nearestStop } ?? 0
-            // Between stops (a pinch) the chosen mark reads the zoom as it is.
-            labels = all.indices.map { lensText($0 == now ? focal : Double(all[$0]), selected: false) }
-            index = now
+            // The dial stands where the zoom is, between two stops too (a pinch, a finger on the dial).
+            let at = Self.dialPlace(of: focal, in: all)
+            labels = all.map { lensText(Double($0), selected: false) }
+            index = Int(at.rounded())
+            place = at
+            follow = { at in
+                guard all.count > 1 else { return }
+                let i = min(max(Int(at), 0), all.count - 2), a = Double(all[i])
+                dialZoom(a * pow(Double(all[i + 1]) / a, at - Double(i)))
+            }
             (live, unit) = lensLabel == "mm" ? (zoomText(focal), "×") : ("\(Int(focal.rounded()))", "mm")
             pick = { glide(to: Double(all[$0])) }
         }
         let sign = lensLabel == "mm" && !front ? "" : "×"
         let ring = DialRing(id: front ? "front" : "focal", inner: 100, outer: 203, count: labels.count, index: index, step: 19, rest: 225, live: false,
-                            name: String(localized: "焦段"), value: { labels[$0] }, pick: pick) { pen, i, angle, on in
+                            place: place, follow: follow, name: String(localized: "焦段"), value: { labels[$0] }, pick: pick) { pen, i, angle, on in
             let seen = min(1, max(0, (50 - abs(angle - 225)) / 8))
             guard seen > 0, labels.indices.contains(i) else { return }
             pen.tick(203, angle, on: on, opacity: seen)

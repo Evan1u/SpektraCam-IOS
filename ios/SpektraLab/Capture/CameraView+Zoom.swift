@@ -139,13 +139,36 @@ extension CameraView {
         camera.setZoom(target / Double(l.millimetres))
     }
 
-    /// Glide speed between stops, in doublings a second: 1× → 4× (two doublings) in about half a second.
-    static let glideRate: Double = 4.5
+    /// The focal dial under a finger: the scene zooms with it. Longer, the lens in use crops until the finger is up (then
+    /// `glide` puts the longer lens in at the same view); wider than that lens sees, the wider one has to come in at once.
+    func dialZoom(_ mm: Double) {
+        if glideTask != nil {        // caught on the way to a longer lens: the camera is still on the old one
+            glideTask?.cancel()
+            glideTask = nil
+            if let old = glidingFrom { lens = old }
+        }
+        baseStop = 0                 // also tells a glide that waits for its lens that the finger has taken over
+        guard let widest = camera.lenses.first, let current = lensInUse else { return }
+        let target = max(mm, Double(widest.millimetres))
+        focal = target
+        if target < Double(current.millimetres) - 0.01 {
+            let pick = camera.lenses.last { Double($0.millimetres) <= target + 0.01 } ?? widest
+            lens = pick.id
+            let zoom = target / Double(pick.millimetres)
+            if ready && !reduceMotion { handOver(pick.device, zoom: zoom) } else { camera.use(pick.device, zoom: zoom) }
+        } else {
+            camera.setZoom(target / Double(current.millimetres))
+        }
+    }
 
-    /// A stop tapped: the zoom glides there as Camera's does, instead of cutting. Lenses are separate cameras here, so
-    /// across a lens change the WIDER lens does the gliding (digitally) and the other one takes over at the same view:
-    /// going longer, the current lens zooms in to the new lens's view first; going shorter, the new lens comes in at
-    /// the old view and zooms out. Bayer RAW cannot zoom at all, so there (and under Reduce Motion) it cuts.
+    /// How long a glide to a stop takes, as long as the dial's own turn to it: the two arrive together.
+    static let glideTime = 0.28
+
+    /// A stop tapped or a dial let go: the zoom glides there as Camera's does, instead of cutting. Lenses are separate
+    /// cameras here, so across a lens change the WIDER lens does the gliding (digitally): going longer, the current lens
+    /// zooms all the way and the new one takes over at the same view; going shorter, the new lens comes in at the old
+    /// view and zooms out, and `focal` (the dial) waits for it. Bayer RAW cannot zoom at all, so there (and under Reduce
+    /// Motion) it cuts.
     func glide(to mm: Double) {
         let lenses = camera.lenses
         // Single-frame RAW cuts: the sensor cannot zoom, and the enlarged picture (`finderZoom`) would show the new
@@ -170,28 +193,26 @@ extension CameraView {
         }
         baseStop = Int(mm)
         let from = focal
-        func seconds(_ a: Double, _ b: Double) -> Double { abs(log2(b / a)) / Self.glideRate }
-        glideTask?.cancel()
-        focal = target
+        // Doublings a second. A dial let go right on a stop has next to nothing left to go.
+        let rate = Float(max(abs(log2(target / from)) / Self.glideTime, 1))
         lens = pick.id
-        let rate = Float(Self.glideRate)
         if pick.id == current.id {
+            focal = target
             camera.rampZoom(target / Double(current.millimetres), rate: rate)
-        } else if target > from {
-            // In on the current lens up to the new lens's own view, hand over, then on in the new one if needed.
-            let handOver = Double(pick.millimetres)
-            camera.rampZoom(handOver / Double(current.millimetres), rate: rate)
+        } else if target > from || pick.millimetres > current.millimetres {
+            focal = target
+            glidingFrom = current.id
+            camera.rampZoom(target / Double(current.millimetres), rate: rate)
             glideTask = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(seconds(from, handOver)))
+                try? await Task.sleep(for: .seconds(abs(log2(target / from)) / Double(rate)))
                 guard !Task.isCancelled else { return }
                 glideTask = nil          // queued on the camera now: later taps go after it
-                self.handOver(pick.device, zoom: 1) {
-                    if target > handOver + 0.01 { camera.rampZoom(target / handOver, rate: rate) }
-                }
+                self.handOver(pick.device, zoom: target / Double(pick.millimetres))
             }
         } else {
-            // The new (wider) lens comes in at the view we had, then zooms out to the stop.
             handOver(pick.device, zoom: from / Double(pick.millimetres)) {
+                guard baseStop == Int(mm) else { return }      // another stop, or a finger, since
+                focal = target
                 camera.rampZoom(target / Double(pick.millimetres), rate: rate)
             }
         }

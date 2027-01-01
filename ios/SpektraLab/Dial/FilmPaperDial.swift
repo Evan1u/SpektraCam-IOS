@@ -17,20 +17,22 @@ struct FilmPaperDial: View {
     let papers: [DialStock]
     let paper: Int
     let scale: CGFloat
+    /// How much larger the open dial is than on the filming page.
+    var grow: CGFloat = 1
     @Binding var open: Bool
     let pickFilm: (String) -> Void
     let pickPaper: (String) -> Void
     let all: () -> Void
 
     var body: some View {
-        CornerDial(corner: .topLeading, rings: [filmRing, paperRing], hub: 84, scale: scale, isOpen: open,
+        CornerDial(corner: .topLeading, rings: [filmRing, paperRing], hub: 84 * grow, scale: scale, isOpen: open,
                    name: String(localized: "胶卷和相纸"), open: { open = true }, shut: shut)
             .overlay(alignment: .topLeading) {
                 if open {
                     Button(action: all) {
-                        Text(String(localized: "全部")).font(.system(size: 15 * scale))
+                        Text(String(localized: "全部")).font(.system(size: 15 * grow * scale))
                             .foregroundStyle(Color.labCream)
-                            .frame(width: 72 * scale, height: 72 * scale)
+                            .frame(width: 72 * grow * scale, height: 72 * grow * scale)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -66,8 +68,9 @@ struct FilmPaperDial: View {
     }
 
     private var filmRing: DialRing {
-        DialRing(id: "film", inner: 164, outer: 240, count: films.count, index: film, step: -25, rest: 54, live: false,
+        DialRing(id: "film", inner: 164 * grow, outer: 240 * grow, count: films.count, index: film, step: -25, rest: 54, live: false,
                  name: String(localized: "胶卷"), value: { films[$0].name }, pick: { pickFilm(films[$0].id) }) { pen, i, angle, on in
+            let pen = pen.grown(grow)
             let (big, seen) = Self.near(angle, (54, 25))
             guard seen > 0, films.indices.contains(i) else { return }
             let f = films[i]
@@ -81,8 +84,9 @@ struct FilmPaperDial: View {
     }
 
     private var paperRing: DialRing {
-        DialRing(id: "paper", inner: 84, outer: 164, count: papers.count, index: paper, step: -34, rest: 45, live: false,
+        DialRing(id: "paper", inner: 84 * grow, outer: 164 * grow, count: papers.count, index: paper, step: -34, rest: 45, live: false,
                  name: String(localized: "相纸"), value: { papers[$0].name }, pick: { pickPaper(papers[$0].id) }) { pen, i, angle, on in
+            let pen = pen.grown(grow)
             let (big, seen) = Self.near(angle, (45, 34))
             guard seen > 0, papers.indices.contains(i) else { return }
             let p = papers[i]

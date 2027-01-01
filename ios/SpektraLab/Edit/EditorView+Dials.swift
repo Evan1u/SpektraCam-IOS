@@ -109,8 +109,11 @@ extension EditorView {
     @ViewBuilder private func dialControls(_ size: CGSize) -> some View {
         let s = size.width / 440
         ZStack(alignment: .topLeading) {
-            EditorLine(model: model, film: openDial == .film, tools: openDial == .tools, scale: s)
-                .dialSpot(openDial == .film ? 283 : openDial == .tools ? 142 : 220, openDial == nil ? 112 : openDial == .film ? 121 : 130, in: size)
+            // The open tools dial needs the line's room.
+            if openDial != .tools {
+                EditorLine(model: model, film: openDial == .film, scale: s)
+                    .dialSpot(openDial == .film ? 338 : 220, openDial == .film ? 192 : 112, in: size)
+            }
             if let id = openTool, let tool = EditTool.all.first(where: { $0.id == id }) {
                 AnyView(toolCard(tool)).frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.move(edge: .bottom))
@@ -136,7 +139,7 @@ extension EditorView {
     private func editorButtons(_ size: CGSize) -> some View {
         let s = size.width / 440
         return ZStack {
-            Button { model.closeEditor() } label: { DialButtonFace(symbol: "square.grid.2x2", scale: s) }
+            Button { model.closeEditor() } label: { DialBackFace(scale: s) }
                 .accessibilityLabel(String(localized: "返回照片墙"))
                 .dialSpot(52, -155, in: size)
             Button(action: startCrop) { DialButtonFace(symbol: "crop", scale: s) }
@@ -208,7 +211,7 @@ extension EditorView {
         openTool = tool.id
     }
 
-    private func closeTool() {
+    func closeTool() {
         guard openTool != nil else { return }
         openTool = nil
         chosenTool = [:]
@@ -282,14 +285,16 @@ private struct DialUndo: View {
 private struct EditorLine: View {
     var model: ViewModel
     let film: Bool
-    let tools: Bool
     let scale: CGFloat
     var body: some View {
         Group {
             if film {
                 Text(FilmWords.narrow(model.editor.noFilm ? "" : model.filmStock, model.catalog.stock(model.filmStock)))
                     .lineLimit(3).minimumScaleFactor(0.8).multilineTextAlignment(.center)
-                    .frame(width: 114 * scale, height: 50 * scale)      // what the closed dial on the right leaves
+                    // Over the picture, between the open dial and the closed one.
+                    .frame(width: 164 * scale, height: 50 * scale)
+                    .padding(.horizontal, 10 * scale).padding(.vertical, 5 * scale)
+                    .background(Color.labInk.opacity(0.92), in: RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
             } else {
                 HStack(spacing: 12 * scale) {
                     ForEach(shown, id: \.self) { edit in
@@ -301,7 +306,7 @@ private struct EditorLine: View {
             }
         }
         .monospacedDigit()
-        .font(.system(size: (film || tools ? 13 : 15) * scale))
+        .font(.system(size: (film ? 14 : 15) * scale))
         .foregroundStyle(Color.labCream)
         .transaction { $0.animation = nil }
         .accessibilityElement(children: .combine)
@@ -310,7 +315,7 @@ private struct EditorLine: View {
     /// What has been changed, three at most (there is no room between the dials for more), else the first ones.
     private var shown: [DialEdit] {
         let all = DialEdit.usable(model), moved = all.filter { abs($0.value(model) - $0.rest) > 0.01 }
-        let few = (moved + all.filter { !moved.contains($0) }).prefix(tools ? 2 : 3)
+        let few = (moved + all.filter { !moved.contains($0) }).prefix(3)
         return all.filter(few.contains)
     }
 }
@@ -329,7 +334,7 @@ private struct EditorFilmDial: View {
         let papers = noFilm ? [DialStock(id: "", name: String(localized: "不印相"))]
             : model.catalog.isSlide(film) ? [DialStock(id: "", name: String(localized: "幻灯片，不印相"))] : model.dialPapers(for: film)
         FilmPaperDial(films: films, film: noFilm ? 0 : films.firstIndex { $0.id == film } ?? 0,
-                      papers: papers, paper: papers.firstIndex { $0.id == paper } ?? 0, scale: scale, open: $open,
+                      papers: papers, paper: papers.firstIndex { $0.id == paper } ?? 0, scale: scale, grow: 1.2, open: $open,
                       pickFilm: { $0.isEmpty ? model.chooseNoFilm() : model.filmChanged($0) },
                       pickPaper: { if !$0.isEmpty { model.paperChanged($0) } }, all: all)
     }
@@ -401,31 +406,31 @@ private struct ToolsDial: View {
         // The dots are read only while they show: a slider's tick redraws the dial otherwise.
         let changed = open ? Set(EditTool.all.filter { $0.modified(model) }.map(\.id)) : []
         CornerDial(corner: .topTrailing, rings: [
-            DialRing(id: "tool-\(now.rawValue)", inner: 142, outer: 254, count: tools.count, index: min(at[now] ?? min(2, tools.count - 1), tools.count - 1),
-                     step: 13, rest: 135, name: tr(now.rawValue), value: { tools[$0].title }, pick: { at[now] = $0 },
+            DialRing(id: "tool-\(now.rawValue)", inner: 222, outer: 364, count: tools.count, index: min(at[now] ?? min(2, tools.count - 1), tools.count - 1),
+                     step: 15, rest: 135, name: tr(now.rawValue), value: { tools[$0].title }, pick: { at[now] = $0 },
                      tap: { at[now] = $0; pick(tools[$0]) }) { pen, i, angle, on in
-                let seen = min(1, max(0, (43 - abs(angle - 135)) / 6))
+                let seen = min(1, max(0, (40 - abs(angle - 135)) / 6))
                 guard seen > 0, tools.indices.contains(i) else { return }
-                pen.word(tools[i].title, 240, angle, turn: angle - 180, size: on ? 15.5 : 14, medium: on, (on ? Color.labCream : .labDim).opacity(seen), anchor: .leading)
-                if changed.contains(tools[i].id) { pen.spot(247, angle, size: 2.5, Color.labRed.opacity(seen)) }
+                pen.word(tools[i].title, 346, angle, turn: angle - 180, size: on ? 19 : 17, medium: on, (on ? Color.labCream : .labDim).opacity(seen), anchor: .leading, fit: 116)
+                if changed.contains(tools[i].id) { pen.spot(355, angle, size: 3, Color.labRed.opacity(seen)) }
             },
-            DialRing(id: "stage", inner: 70, outer: 142, motion: .stands, count: stages.count, index: stages.firstIndex(of: now) ?? 0,
-                     step: 13.6, rest: 101, name: String(localized: "全部工具"), value: { tr(stages[$0].rawValue) }, pick: { stage = stages[$0] }) { pen, i, angle, on in
+            DialRing(id: "stage", inner: 120, outer: 222, motion: .stands, count: stages.count, index: stages.firstIndex(of: now) ?? 0,
+                     step: 13, rest: 96.5, name: String(localized: "全部工具"), value: { tr(stages[$0].rawValue) }, pick: { stage = stages[$0] }) { pen, i, angle, on in
                 guard stages.indices.contains(i) else { return }
                 let title = tr(stages[i].rawValue)
                 if on {
-                    let words = pen.ctx.resolve(Text(title).font(.system(size: 12.5, weight: .medium)))
+                    let words = pen.ctx.resolve(Text(title).font(.system(size: 16, weight: .medium)))
                     let w = words.measure(in: CGSize(width: 200, height: 50)).width
-                    pen.at(134, angle, turn: angle - 180) { $0.fill(Path(roundedRect: CGRect(x: -7, y: -12, width: w + 14, height: 24), cornerRadius: 12), with: .color(.labCream)) }
+                    pen.at(207, angle, turn: angle - 180) { $0.fill(Path(roundedRect: CGRect(x: -9, y: -15, width: min(w, 78) + 18, height: 30), cornerRadius: 15), with: .color(.labCream)) }
                 }
-                pen.word(title, 134, angle, turn: angle - 180, size: 12.5, medium: on, on ? .labOnCream : .labCream, anchor: .leading)
+                pen.word(title, 207, angle, turn: angle - 180, size: 16, medium: on, on ? .labOnCream : .labCream, anchor: .leading, fit: 78)
             },
-        ], hub: 70, scale: scale, isOpen: open, name: String(localized: "全部工具"), open: { open = true }) { pen in
+        ], hub: 120, scale: scale, isOpen: open, name: String(localized: "全部工具"), open: { open = true }) { pen in
             pen.arc(String(localized: "全部工具"), 120, 135, font: .systemFont(ofSize: 15, weight: .medium), .labCream)
             pen.symbol("slider.horizontal.3", 62, 135, size: 22)
         }
         .overlay(alignment: .topTrailing) {
-            if open { menu().offset(x: -2 * scale, y: 8 * scale).transition(.opacity) }
+            if open { menu().offset(x: -20 * scale, y: 24 * scale).transition(.opacity) }
         }
     }
 }

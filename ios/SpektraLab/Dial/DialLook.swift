@@ -86,6 +86,19 @@ struct DialButtonFace: View {
     }
 }
 
+/// Back to the page before: the one dark button, so that it is not taken for a tool.
+struct DialBackFace: View {
+    var scale: CGFloat = 1
+    var body: some View {
+        Image(systemName: "chevron.left")
+            .font(.system(size: 21 * scale, weight: .semibold))
+            .foregroundStyle(Color.labOnCream)
+            .frame(width: 54 * scale, height: 54 * scale)
+            .background(Color.labCream, in: Circle())
+            .contentShape(Circle())
+    }
+}
+
 /// The page's one coral button: the shutter, save, back to the camera.
 struct CoralFace: View {
     var symbol: String?

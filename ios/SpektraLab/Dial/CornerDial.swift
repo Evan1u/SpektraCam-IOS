@@ -55,6 +55,10 @@ struct DialRing: Identifiable {
     let rest: Double
     /// Picked at every mark the finger passes, or only where it lets go (a film is not developed for each one passed).
     var live = true
+    /// Where the ring stands between its marks, when something else moves it too (the zoom): it goes by this, not by `index`.
+    var place: Double?
+    /// Every move of the finger, between the marks too.
+    var follow: ((Double) -> Void)?
     let name: String
     let value: (Int) -> String
     let pick: (Int) -> Void
@@ -76,6 +80,9 @@ struct DialPen {
     let centre: CGPoint
     /// The page's scale: 1 on a 440 pt wide phone.
     let scale: CGFloat
+
+    /// The same pen with everything larger, the radii too.
+    func grown(_ by: CGFloat) -> DialPen { DialPen(ctx: ctx, centre: centre, scale: scale * by) }
 
     func point(_ radius: CGFloat, _ angle: Double) -> CGPoint {
         let a = angle * .pi / 180
@@ -189,7 +196,9 @@ struct CornerDial: View {
     private var opened: Bool { isOpen ?? true }
     private var side: CGFloat { (opened ? radius : closedRadius) * scale }
 
-    private func position(_ ring: DialRing) -> Double { held[ring.id] ?? Double(ring.index) }
+    private func position(_ ring: DialRing) -> Double { held[ring.id] ?? ring.place ?? Double(ring.index) }
+    /// Under a finger, here or on the scene, the dial is where the finger has it: nothing to animate.
+    private var moving: Bool { turn != nil || rings.contains { held[$0.id] == nil && ($0.place.map { abs($0 - $0.rounded()) > 0.001 } ?? false) } }
 
     var body: some View {
         DialFace(corner: corner, rings: rings, hub: hub, scale: scale, closed: closedRadius, shut: shut,
@@ -199,7 +208,7 @@ struct CornerDial: View {
             .contentShape(DialQuarter(corner: corner))
             .gesture(finger)
             .animation(.smooth(duration: 0.3), value: opened)
-            .animation(turn == nil ? .snappy(duration: 0.28) : nil, value: rings.map(position))
+            .animation(moving ? nil : .snappy(duration: 0.28), value: rings.map(position))
             .sensoryFeedback(.selection, trigger: ticks) { _, _ in haptics }
             // A mark picked elsewhere (the list of all films, the meter), or the pick taken up: the dial goes by it again.
             .onChange(of: rings.map { "\($0.id)\($0.index)" }) { _, _ in if turn == nil { held = [:] } }
@@ -273,6 +282,7 @@ struct CornerDial: View {
                 t.lastAngle = at.angle
                 turn = t
                 held[ring.id] = t.position
+                ring.follow?(t.position)
                 let now = Int(t.position.rounded())
                 if now != before {
                     ticks += 1
@@ -307,7 +317,8 @@ struct CornerDial: View {
     }
 
     private func settle(_ ring: DialRing, at mark: Int, tapped: Bool) {
-        held[ring.id] = Double(mark)
+        // A ring that goes by its `place` waits for it: the scene and the dial move together.
+        held[ring.id] = ring.place == nil ? Double(mark) : nil
         if tapped { ticks += 1 }
         if tapped, let tap = ring.tap { tap(mark) } else if mark != ring.index || !ring.live { ring.pick(mark) }
     }
