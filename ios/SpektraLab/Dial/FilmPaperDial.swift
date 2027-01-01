@@ -70,7 +70,7 @@ struct FilmPaperDial: View {
                 pen.filmRoll(186, angle, turn: angle - 90, size: 0.85 + 0.25 * big, tint: tint, opacity: (0.6 + 0.4 * big) * seen)
             }
             let size = f.name.count > 13 ? 12.5 + 2.5 * big : 14 + 4 * big
-            pen.arc(f.name, 221, angle, font: DialType.serif(size, medium: on), (on ? Color.labCream : .labDim).opacity(seen), fit: 19 + 11 * big)
+            pen.arc(f.name, 221, angle, font: DialType.serif(size, medium: on), (on ? Color.labCream : .labDim).opacity(seen), fit: 19 + 8.5 * big)
         }
     }
 
