@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<!-- The app icon: a cropped film camera whose lens is the corner dial. Render to 1024 px, then scale to each size in AppIcon.appiconset. -->
+<rect width="1024" height="1024" fill="#ddd3c0"/>
+<rect x="230" y="150" width="190" height="140" rx="36" fill="#cc785c"/>
+<rect x="96" y="232" width="1100" height="1000" rx="110" fill="#faf9f5"/>
+<path d="M96 440H1024V1024H96Z" fill="#141413"/>
+<rect x="620" y="286" width="270" height="100" rx="28" fill="#141413"/>
+<circle cx="700" cy="740" r="392" fill="#ddd3c0" />
+<circle cx="700" cy="740" r="360" fill="#faf9f5" />
+<circle cx="700" cy="740" r="230.4" fill="#ddd3c0" />
+<path d="M387.0,823.9L425.3,813.6" stroke="#141413" stroke-width="24" stroke-linecap="round"/>
+<path d="M387.0,656.1L425.3,666.4" stroke="#141413" stroke-width="24" stroke-linecap="round"/>
+<path d="M616.1,427.0L626.4,465.3" stroke="#141413" stroke-width="24" stroke-linecap="round"/>
+<path d="M783.9,427.0L773.6,465.3" stroke="#141413" stroke-width="24" stroke-linecap="round"/>
+<path d="M929.1,510.9L901.1,538.9" stroke="#141413" stroke-width="24" stroke-linecap="round"/>
+<path d="M1013.0,656.1L974.7,666.4" stroke="#141413" stroke-width="24" stroke-linecap="round"/>
+<path d="M470.9,969.1L498.9,941.1" stroke="#141413" stroke-width="24" stroke-linecap="round"/>
+<path d="M616.1,1053.0L626.4,1014.7" stroke="#141413" stroke-width="24" stroke-linecap="round"/>
+<path d="M783.9,1053.0L773.6,1014.7" stroke="#141413" stroke-width="24" stroke-linecap="round"/>
+<path d="M929.1,969.1L901.1,941.1" stroke="#141413" stroke-width="24" stroke-linecap="round"/>
+<path d="M470.9,510.9L516.7,556.7" stroke="#cc785c" stroke-width="52" stroke-linecap="round"/>
+<circle cx="700" cy="740" r="160" fill="#141413" />
+<path d="M601.8,726.2A99.2 99.2 0 0 1 686.2,641.8" fill="none" stroke="#faf9f5" stroke-width="20.8" stroke-linecap="round"/>
+</svg>

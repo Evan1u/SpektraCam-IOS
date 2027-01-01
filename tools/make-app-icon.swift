@@ -1,3 +1,4 @@
+// Superseded 2027-01-01: the app icon is now drawn in tools/app-icon.svg. This script draws the earlier darkroom icon.
 // Draws the app icon (2026-11-16, the darkroom look): swift tools/make-app-icon.swift out.png, then sips to each size
 // in ios/SpektraLab/Assets.xcassets/AppIcon.appiconset. Replaces make-app-icon.py (Pillow, the old red aperture).
 import CoreGraphics
