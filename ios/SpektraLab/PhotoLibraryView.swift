@@ -73,6 +73,9 @@ struct PhotoLibraryView: View {
             .sensoryFeedback(.selection, trigger: selected)
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.trailing } action: { trailingInset = $0 }
             .task(id: model.library.count) { await model.fillCaptureDates() }
+#if DEBUG
+            .task { if DebugHooks.page == "settings" { try? await Task.sleep(for: .seconds(1.5)); showingSettings = true } }
+#endif
             // What is acted on is what is seen selected: not photos gone meanwhile (deleted in Photos), nor another filter's.
             // Another filter, or a photo that no longer passes this one (a star, a recipe): nothing unseen stays selected.
             .onChange(of: selectablePhotoIDs) { _, now in selected.formIntersection(now) }
@@ -81,9 +84,6 @@ struct PhotoLibraryView: View {
             .onChange(of: model.library.map(\.id)) { old, now in fresh.formUnion(Set(now).subtracting(old)) }
             .onAppear {
                 model.pruneDeletedAssets()
-#if DEBUG
-                if DebugHooks.page == "settings" { showingSettings = true }
-#endif
                 if filter.hasPrefix("stars:") { filter = "all" }      // no star ratings any more (Evan, 2027-01-01)
             }
             .onChange(of: scenePhase) { _, now in

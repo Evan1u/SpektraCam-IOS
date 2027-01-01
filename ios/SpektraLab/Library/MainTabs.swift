@@ -65,12 +65,15 @@ struct MainTabs: View {
                     // The window's width whatever its rows need: a page 400 pt wide at least widened the stack on a
                     // narrower phone, and the wall under it was laid out past the right edge.
                     .frame(minWidth: 0, maxWidth: .infinity)
+                    // One piece while it slides: a part with its own animation (the exposure line) went ahead of the page.
+                    .geometryGroup()
+                    .offset(y: place == .camera || reduceMotion ? 0 : h)
+                    // Outside the offset: inside it, the insets changed as the page rose and the picture grew with them.
                     // The folded Duo: the camera's settings column stands in the status bar strip, so the page reaches
                     // into it (a moving page takes taps only inside its own frame; the column alone reaching out did not).
                     .ignoresSafeArea(edges: LabLayout.cameraInStrip(width: geo.size.width, trailing: geo.safeAreaInsets.trailing) ? .trailing
                                      // The phone's dials stand in the screen's own corners.
                                      : LabLayout.isWide(geo.size.width) ? [] : .all)
-                    .offset(y: place == .camera || reduceMotion ? 0 : h)
                     .opacity(place == .camera || !reduceMotion ? 1 : 0)
                     .allowsHitTesting(place == .camera)
                     .unheard(place != .camera)
