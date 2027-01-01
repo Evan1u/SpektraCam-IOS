@@ -149,7 +149,7 @@ final class PhotoGridController: UIViewController, UIScrollViewDelegate, UIGestu
         scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         scroll.contentInsetAdjustmentBehavior = .always
         scroll.alwaysBounceVertical = true
-        scroll.indicatorStyle = .white
+        scroll.indicatorStyle = .default
         scroll.delegate = self
         view.addSubview(scroll)
 

@@ -126,7 +126,7 @@ final class PhotoTile: UIImageView {
             .backgroundColor = f.developing ? .black.withAlphaComponent(0.3) : Self.amber.withAlphaComponent(0.1)
         part(\.spinner, f.developing, 5) {
             let spinner = UIActivityIndicatorView(style: .medium)
-            spinner.color = UIColor(Color.labCream)
+            spinner.color = .white
             return spinner
         }?.startAnimating()
         if !f.developing { spinner?.stopAnimating() }

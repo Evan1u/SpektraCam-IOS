@@ -85,7 +85,7 @@ extension EditTool {
                          Label(String(localized: "裁剪、拉直和旋转…"), systemImage: "crop.rotate")
                              .font(.subheadline.weight(.semibold))
                              .frame(maxWidth: .infinity, minHeight: 44)
-                             .background(Color.white.opacity(0.08), in: Capsule())
+                             .background(Color.labTint(0.08), in: Capsule())
                      }
                      .buttonStyle(.plain)
                      .foregroundStyle(Color.labCream)
@@ -170,7 +170,7 @@ extension EditTool {
                              .font(.subheadline.weight(.semibold))
                              .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 12)
                              .frame(maxWidth: .infinity, minHeight: 44)
-                             .background(m.pickingNeutral ? Color.labRed.opacity(0.35) : Color.white.opacity(0.08), in: Capsule())
+                             .background(m.pickingNeutral ? Color.labRed.opacity(0.35) : Color.labTint(0.08), in: Capsule())
                      }
                      .buttonStyle(.plain)
                      .foregroundStyle(Color.labCream)
@@ -451,7 +451,7 @@ struct EditorDeck: View {
             .foregroundStyle(on ? Color.labCream : Color.labDim)
             .padding(.horizontal, 11)
             .frame(height: 30)
-            .background(on ? Color.white.opacity(0.1) : Color.clear, in: Capsule())
+            .background(on ? Color.labTint(0.1) : Color.clear, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -470,7 +470,7 @@ struct EditorDeck: View {
         .padding(.horizontal, 12)
         .padding(.top, 10)
         .padding(.bottom, 4)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.labTint(0.06)).frame(height: 1) }
     }
 
     private var toolRow: some View {
@@ -519,7 +519,7 @@ struct EditorDeck: View {
         .padding(.horizontal, 6)
         .padding(.bottom, 4)
         .padding(.top, sidebar ? 6 : 0)
-        .overlay(alignment: .top) { if !sidebar { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1) } }
+        .overlay(alignment: .top) { if !sidebar { Rectangle().fill(Color.labTint(0.06)).frame(height: 1) } }
     }
 }
 

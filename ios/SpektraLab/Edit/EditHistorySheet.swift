@@ -50,7 +50,7 @@ struct EditHistorySheet: View {
                 Text("\(i + 1)")
                     .font(.system(.caption, weight: .bold)).monospacedDigit()
                     .frame(minWidth: 26, minHeight: 26)
-                    .background(here ? Color.labRed : Color.white.opacity(0.08), in: Circle())
+                    .background(here ? Color.labRed : Color.labTint(0.08), in: Circle())
                     .foregroundStyle(here ? Color.black : Color.labCream)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.historyLine(step, after: previous))
@@ -65,7 +65,7 @@ struct EditHistorySheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .listRowBackground(here ? Color.labRed.opacity(0.14) : Color.white.opacity(0.04))
+        .listRowBackground(here ? Color.labRed.opacity(0.14) : Color.labTint(0.04))
         .accessibilityAddTraits(here ? .isSelected : [])
         .accessibilityHint(greyed ? String(localized: "已撤销的步骤，再做新修改会被替换") : "")
     }

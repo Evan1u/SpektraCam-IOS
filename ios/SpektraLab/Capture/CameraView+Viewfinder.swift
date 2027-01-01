@@ -265,6 +265,38 @@ extension CameraView {
         return (CGFloat(count - 1) / 2 - CGFloat(index)) * (stopSlot + stopGap)
     }
 
+    var frameTurnButton: some View {
+        // Portrait or landscape without turning the phone (the front camera's square sensor).
+        Button {
+            // As Camera turns it: the last picture held and blurred, the box takes its new shape at once (an
+            // animated box carried the grid and level along — a double picture), and the live picture comes
+            // back, unblurring, once the sensor's frames have the new shape and its blend of old and new is over.
+            guard !turningFrame else { return }
+            turningFrame = true
+            finder.beginTurn()
+            var still = Transaction(); still.disablesAnimations = true
+            withTransaction(still) { frontLandscape.toggle() }
+            camera.setFrontLandscape(frontLandscape)
+            let want = frontLandscape
+            Task { @MainActor in
+                for _ in 0..<40 where finder.newestIsLandscape != want {
+                    try? await Task.sleep(for: .milliseconds(25))
+                }
+                try? await Task.sleep(for: .milliseconds(450))
+                finder.endTurn()
+                turningFrame = false
+            }
+        } label: {
+            Image(systemName: frontLandscape ? "rectangle" : "rectangle.portrait")
+                .font(.system(.body, weight: .semibold))
+                .foregroundStyle(Color.labCream)
+                .frame(width: 44, height: 44)
+                .labGlassInteractive(in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(frontLandscape ? String(localized: "横向取景，点按改为竖向") : String(localized: "竖向取景，点按改为横向"))
+    }
+
     /// Under the picture: the focal lengths in the middle, the front camera's framing turn at the right.
     var lensDial: some View {
         HStack(spacing: 8) {
@@ -329,35 +361,7 @@ extension CameraView {
             }
             Spacer(minLength: 0)
             if front && status.turnsFraming {
-                // Portrait or landscape without turning the phone (the front camera's square sensor).
-                Button {
-                    // As Camera turns it: the last picture held and blurred, the box takes its new shape at once (an
-                    // animated box carried the grid and level along — a double picture), and the live picture comes
-                    // back, unblurring, once the sensor's frames have the new shape and its blend of old and new is over.
-                    guard !turningFrame else { return }
-                    turningFrame = true
-                    finder.beginTurn()
-                    var still = Transaction(); still.disablesAnimations = true
-                    withTransaction(still) { frontLandscape.toggle() }
-                    camera.setFrontLandscape(frontLandscape)
-                    let want = frontLandscape
-                    Task { @MainActor in
-                        for _ in 0..<40 where finder.newestIsLandscape != want {
-                            try? await Task.sleep(for: .milliseconds(25))
-                        }
-                        try? await Task.sleep(for: .milliseconds(450))
-                        finder.endTurn()
-                        turningFrame = false
-                    }
-                } label: {
-                    Image(systemName: frontLandscape ? "rectangle" : "rectangle.portrait")
-                        .font(.system(.body, weight: .semibold))
-                        .foregroundStyle(Color.labCream)
-                        .frame(width: 44, height: 44)
-                        .labGlassInteractive(in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(frontLandscape ? String(localized: "横向取景，点按改为竖向") : String(localized: "竖向取景，点按改为横向"))
+                frameTurnButton
             } else {
                 Color.clear.frame(width: 44, height: 44)
             }

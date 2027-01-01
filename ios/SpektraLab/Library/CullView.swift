@@ -74,18 +74,6 @@ struct CullView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(String(localized: "完成")) { dismiss() }.disabled(working) }
-                ToolbarItem(placement: .primaryAction) {
-                    // Those with at least so many stars, and only those, are the ones to keep.
-                    Menu {
-                        Section(String(localized: "按星级保留")) {
-                            ForEach([5, 4, 3, 2, 1], id: \.self) { n in
-                                let ids = shots.filter { $0.rating >= n }.map(\.id)
-                                Button("\(PhotoLibraryView.starsTitle(n)) · \(ids.count)") { keep = Set(ids) }.disabled(ids.isEmpty)
-                            }
-                        }
-                    } label: { Label(String(localized: "按星级保留"), systemImage: "star") }
-                    .disabled(working || !shots.contains { $0.rating > 0 })
-                }
             }
             .sheet(isPresented: $settingsOpen) { ExportSettingsSheet(model: model) }
             .sheet(item: $looking) { photo in CullLook(model: model, photo: photo) { looking = nil } }
@@ -109,16 +97,6 @@ struct CullView: View {
                     .background(on ? Circle().fill(.white) : nil)
                     .padding(6)
             }
-            .overlay(alignment: .bottomLeading) {
-                if photo.rating > 0 {
-                    Label("\(photo.rating)", systemImage: "star.fill").labelStyle(StarMark())
-                        .font(.system(.caption2, weight: .bold))
-                        .foregroundStyle(Color.labRed)
-                        .padding(.horizontal, 6).padding(.vertical, 3)
-                        .background(.black.opacity(0.55), in: Capsule())
-                        .padding(6)
-                }
-            }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay {
                 if on { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.labRed, lineWidth: 2) }
@@ -127,12 +105,10 @@ struct CullView: View {
             .onTapGesture { if on { keep.remove(photo.id) } else { keep.insert(photo.id) } }
             .contextMenu {
                 Button { looking = photo } label: { Label(String(localized: "放大看"), systemImage: "magnifyingglass") }
-                Menu { StarChoices { model.rate([photo.id], $0) } } label: { Label(String(localized: "星级"), systemImage: "star") }
             }
             .accessibilityElement()
             .accessibilityLabel(photo.name)
-            .accessibilityValue((on ? String(localized: "保留") : String(localized: "未选"))
-                + (photo.rating > 0 ? ", " + String(localized: "\(photo.rating) 星") : ""))
+            .accessibilityValue(on ? String(localized: "保留") : String(localized: "未选"))
             .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 
@@ -214,13 +190,6 @@ private struct CullLook: View {
     var body: some View {
         ZoomingImage(image: sharp ?? photo.picture, zoom: $zoom, reset: 0, tap: close)
             .accessibilityElement().accessibilityLabel(photo.name).accessibilityAddTraits(.isImage)
-            .overlay(alignment: .bottom) {
-                StarRow(stars: model.library.first { $0.id == photo.id }?.rating ?? 0) { model.rate([photo.id], $0) }
-                    .frame(maxWidth: 190)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .labGlassNote(in: Capsule())
-                    .padding(.bottom, 12)
-            }
             .presentationBackground(.black)
             .task(id: model.engineIdle) { if sharp == nil { sharp = await model.largeDevelop(for: photo.id) } }
     }

@@ -292,7 +292,7 @@ struct ExportSettingsSheet: View {
         .tint(Color.labRed)
         .presentationDetents([.medium, .large])
         .labSheetBackground()
-        .preferredColorScheme(.dark)
+        .labScheme()
     }
 }
 
@@ -367,9 +367,9 @@ struct ExportSizeAndNameSections: View {
                     .opacity(value.isEmpty ? 0.5 : 0.75)
                     .frame(maxWidth: 120)
             }
-            .foregroundStyle(on ? Color.black : Color.labCream)
+            .foregroundStyle(on ? Color.labOnCream : Color.labCream)
             .padding(.horizontal, 12).padding(.vertical, 5)
-            .background(on ? Color.labCream.opacity(value.isEmpty ? 0.45 : 1) : Color.white.opacity(0.1),
+            .background(on ? Color.labCream.opacity(value.isEmpty ? 0.45 : 1) : Color.labTint(0.1),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -457,7 +457,7 @@ struct ExportSizePage: View {
                 .focused($typing, equals: long)
                 .frame(width: 80)
                 .padding(.horizontal, 8).frame(height: 32)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.labTint(0.08), in: RoundedRectangle(cornerRadius: 8))
                 // Only what is typed: the numbers put in as the page opens must not pick a size.
                 .onChange(of: long ? longText : shortText) { if typing == long { size = edgeValue(long) } }
             Text("px").foregroundStyle(Color.labDim)

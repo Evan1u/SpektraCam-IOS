@@ -260,8 +260,8 @@ struct PaperMenu: View, @MainActor Equatable {
             .foregroundStyle(Color.labCream.opacity(0.85))
             .padding(.horizontal, 12)
             .frame(height: 32)
-            .background(Color.white.opacity(bare ? 0 : 0.08), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(bare ? 0 : 0.14), lineWidth: 1))
+            .background(Color.labTint(bare ? 0 : 0.08), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.labTint(bare ? 0 : 0.14), lineWidth: 1))
             .padding(.vertical, 6)                 // a 44 pt target round the 32 pt chip
             .contentShape(Rectangle())
         }
@@ -332,7 +332,7 @@ struct FormatSheet: View {
             .navigationTitle(String(localized: "拍摄格式"))
             .navigationBarTitleDisplayMode(.inline)
         }
-        .preferredColorScheme(.dark)
+        .labScheme()
     }
 }
 
@@ -363,7 +363,7 @@ struct PaperSheet: View {
             .navigationTitle(String(localized: "相纸"))
             .navigationBarTitleDisplayMode(.inline)
         }
-        .preferredColorScheme(.dark)
+        .labScheme()
     }
 
     private func row(_ paper: PaperMenu.Item) -> some View {
@@ -422,12 +422,12 @@ struct ApertureBlades: Shape {
 struct EmptyFilmMark: View {
     var body: some View {
         ZStack {
-            Color.white.opacity(0.07)
+            Color.labTint(0.07)
             Image(systemName: "photo.stack")
                 .font(.system(.title3, weight: .medium))
                 .foregroundStyle(Color.labCream.opacity(0.75))
         }
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.labTint(0.12), lineWidth: 1))
         .accessibilityHidden(true)
     }
 }

@@ -46,7 +46,7 @@ FILE_TYPES = {".swift": "sourcecode.swift", ".metal": "sourcecode.metal", ".m": 
               ".mm": "sourcecode.cpp.objcpp", ".cpp": "sourcecode.cpp.cpp", ".h": "sourcecode.c.h",
               ".hpp": "sourcecode.cpp.h", ".plist": "text.plist.xml", ".entitlements": "text.plist.entitlements",
               ".xcassets": "folder.assetcatalog", ".xcstrings": "text.json.xcstrings", ".bin": "file",
-              ".md": "net.daringfireball.markdown", ".py": "text.script.python", ".sh": "text.script.sh"}
+              ".ttf": "file", ".txt": "text", ".md": "net.daringfireball.markdown", ".py": "text.script.python", ".sh": "text.script.sh"}
 SOURCE = {".swift", ".metal", ".cpp", ".m", ".mm"}
 
 
@@ -263,7 +263,7 @@ def build():
     # The archive as one file at the bundle root (a root Resources/ folder makes iOS read the app as a Mac bundle);
     # .png for the CFBundleIconFiles icons.
     resources = p.phase("PBXResourcesBuildPhase", "app-resources", app_files,
-                        lambda f: f.suffix in (".xcassets", ".png", ".xcstrings") or f.name == "engine-assets.bin")
+                        lambda f: f.suffix in (".xcassets", ".png", ".xcstrings", ".ttf") or f.name == "engine-assets.bin")
     frameworks = p.phase("PBXFrameworksBuildPhase", "app-frameworks", [], is_source)
     check = p.script("phase:app:check-resources", "Check engine resources",
                      '"$SRCROOT/Tools/check-engine-resources.sh"\n')

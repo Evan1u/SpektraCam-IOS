@@ -26,7 +26,7 @@ struct BarTile: View {
         .foregroundStyle(destructive ? Color(red: 1, green: 0.55, blue: 0.5) : Color.labCream)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(destructive && enabled ? Color.red.opacity(0.22) : Color.white.opacity(0.12),
+        .background(destructive && enabled ? Color.red.opacity(0.22) : Color.labTint(0.12),
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .opacity(enabled ? 1 : 0.5)
         .contentShape(Rectangle())

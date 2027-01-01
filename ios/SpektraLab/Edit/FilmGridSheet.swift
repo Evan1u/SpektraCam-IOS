@@ -42,7 +42,7 @@ struct FilmGridSheet: View {
                 ToolbarItem(placement: .topBarTrailing) { Button(String(localized: "完成"), action: close) }
             }
         }
-        .preferredColorScheme(.dark)
+        .labScheme()
         .onAppear { model.startFilmGrid() }
     }
 

@@ -34,7 +34,7 @@ struct PhotoLibraryView: View {
     @AppStorage("SpektraLab.libraryColumns") var columnCount = 3
     /// The window's right safe inset: the open iPhone Duo's status bar strip (see `sideRail`).
     @State var trailingInset: CGFloat = 0
-    /// "all", "imported", "captured", "favorite", "raw", "edited", "pair", "film:<id>", or "stars:<n>" (n or more; 0 none).
+    /// "all", "imported", "captured", "favorite", "raw", "edited", "pair", "film:<id>", as the menu offers them.
     @AppStorage("SpektraLab.libraryFilter") var filter = "all"
     /// The wall's order: "shot" (when taken), "added" (when it joined the library), "film" (by film name).
     @AppStorage("SpektraLab.librarySort") var sort = "added"
@@ -79,16 +79,19 @@ struct PhotoLibraryView: View {
             .onChange(of: filter) { if filter != "all" { fresh = [] } }
             .onChange(of: [sort, "\(oldestFirst)"]) { fresh = [] }
             .onChange(of: model.library.map(\.id)) { old, now in fresh.formUnion(Set(now).subtracting(old)) }
-            .onAppear { model.pruneDeletedAssets() }
+            .onAppear {
+                model.pruneDeletedAssets()
+                if filter.hasPrefix("stars:") { filter = "all" }      // no star ratings any more (Evan, 2027-01-01)
+            }
             .onChange(of: scenePhase) { _, now in
                 if now == .active { model.pruneDeletedAssets() }   // back from Photos, where one may have been deleted
             }
     }
 
-    /// Black (as the camera: no tint under the status bar), the scrolling wall, and what floats over it.
+    /// The ground, the scrolling wall, and what floats over it.
     var page: some View {
         ZStack(alignment: .bottom) {
-            Color.black.ignoresSafeArea()
+            Color.labInk.ignoresSafeArea()
             AnyView(wall)
             AnyView(bottomControls)
             AnyView(freshNote)
@@ -96,7 +99,7 @@ struct PhotoLibraryView: View {
                 busyOverlay(busy).transition(.opacity).zIndex(4)
             }
         }
-        .libraryNote(model, at: .bottom, inset: selecting ? 150 : 96)
+        .libraryNote(model, at: .bottom, inset: selecting ? 150 : 112)
         .overlay(alignment: .trailing) {
             // On a wide right inset (the folded Duo's status bar strip) the buttons stand in it as a rail.
             if sideRail {
@@ -114,7 +117,7 @@ struct PhotoLibraryView: View {
             .overlay(alignment: .top) {
                 // What scrolls under the status bar fades out rather than showing through.
                 GeometryReader { g in
-                    LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(colors: [Color.labInk, Color.labInk.opacity(0)], startPoint: .top, endPoint: .bottom)
                         .frame(height: g.safeAreaInsets.top + 18)
                         .offset(y: -g.safeAreaInsets.top)
                 }
@@ -176,8 +179,8 @@ struct PhotoLibraryView: View {
         } else if !sideRail {
             cameraButton
                 .accessibilityElement(children: .contain)   // else a touch with VoiceOver finds the photo under it
-                .padding(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 20))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .padding(.bottom, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
                 .zIndex(2)
         }
@@ -310,35 +313,102 @@ struct PhotoLibraryView: View {
 
     // MARK: - header
 
+    /// The page's name, 选择 and one menu with everything else; under it, which photos these are.
     var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-        // A line of its own: beside four buttons the English was cut short.
-        Text(String(localized: "SPEKTRA CAM · 暗房"))
-            .font(.system(.caption2, design: .monospaced, weight: .bold))
-            .tracking(1.6)
-            .foregroundStyle(Color.labRed.opacity(0.9))
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-        HStack(spacing: 12) {
-            Text(selecting ? String(localized: "选择照片") : String(localized: "底片"))
-                .font(.system(.largeTitle, weight: .bold))
-                .tracking(-0.6)
-                .foregroundStyle(Color.labCream)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-            Spacer(minLength: 8)
-            if !sideRail {
-                LabGlassGroup(spacing: 8) { HStack(spacing: 8) { headerButtons } }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Text(selecting ? (selectionCount == 0 ? String(localized: "选择照片") : String(localized: "已选 \(selectionCount) 张")) : String(localized: "照片"))
+                    .font(DialType.title(selecting ? 30 : 40))
+                    .foregroundStyle(Color.labCream)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                if sideRail { EmptyView() } else {
+                    if selecting || showingSystemPhotos || !model.library.isEmpty {
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                selecting.toggle()
+                                if !selecting { selected.removeAll(); selectedAssets.removeAll() }
+                            }
+                        } label: {
+                            Text(selecting ? String(localized: "完成") : String(localized: "选择"))
+                                .font(.system(.subheadline, weight: .medium))
+                                .foregroundStyle(Color.labCream)
+                                .padding(.horizontal, 16)
+                                .frame(height: 40)
+                                .background(Color.labPanel, in: Capsule())
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if !selecting { libraryMenu }
+                }
             }
-        }
-        // The stats on a line of their own, the full width: beside four buttons they were cut short.
-        Text(subtitle)
-            .font(.system(.caption, design: .monospaced, weight: .medium))
-            .foregroundStyle(Color.labCream.opacity(0.5))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            if !selecting { sourceSwitch }
         }
         .padding(.top, 2)
+    }
+
+    private var selectionCount: Int { showingSystemPhotos ? selectedAssets.count : selected.count }
+
+    /// The app's own photos, or the phone's album, read in place.
+    private var sourceSwitch: some View {
+        HStack(spacing: 0) {
+            sourceHalf("Spektra Cam", on: !showingSystemPhotos) { source = "app"; filter = "all" }
+            sourceHalf(String(localized: "iPhone 相册"), on: showingSystemPhotos) { source = "photos"; filter = "photos" }
+        }
+        .padding(4)
+        .background(Color.labPanel, in: Capsule())
+    }
+
+    private func sourceHalf(_ title: String, on: Bool, _ run: @escaping () -> Void) -> some View {
+        Button { withAnimation(.snappy(duration: 0.2), run) } label: {
+            Text(title)
+                .font(.system(.subheadline, weight: on ? .medium : .regular))
+                .foregroundStyle(on ? Color.labOnCream : Color.labCream)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(on ? Color.labCream : .clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var libraryMenu: some View {
+        Menu {
+            Section {
+                Button { showingPicker = true } label: { Label(String(localized: "从“照片”选…"), systemImage: "photo.on.rectangle") }
+                Button { showingFileImporter = true } label: { Label(String(localized: "从文件 / 存储卡导入…"), systemImage: "sdcard") }
+            }
+            if !showingSystemPhotos, !model.library.isEmpty {
+                Section {
+                    Menu {
+                        filterItems
+                    } label: { Label(filter == "all" ? String(localized: "筛选") : filterTitle, systemImage: "line.3.horizontal.decrease") }
+                    Menu { sortItems } label: { Label(String(localized: "排序"), systemImage: "arrow.up.arrow.down") }
+                }
+            }
+            Section {
+                Button { model.lightTableRequested = true } label: { Label(String(localized: "观片台"), systemImage: "light.panel") }
+                if !model.library.isEmpty {
+                    Button { culling = true } label: { Label(String(localized: "挑片"), systemImage: "checkmark.rectangle.stack") }
+                }
+                if !model.trash.isEmpty {
+                    Button { showingTrash = true } label: { Label(String(localized: "最近删除 \(model.trash.count)"), systemImage: "trash") }
+                }
+            }
+            Button { showingSettings = true } label: { Label(String(localized: "设置"), systemImage: "gearshape") }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(.body, weight: .medium))
+                .foregroundStyle(Color.labCream)
+                .frame(width: 40, height: 40)
+                .background(Color.labPanel, in: Circle())
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel(String(localized: "更多"))
     }
 
     /// Select, import, light table, settings: in the header, or down the side rail.
@@ -390,21 +460,11 @@ struct PhotoLibraryView: View {
         .background(Color.labPanel.opacity(0.55))
     }
 
-    /// The way to the camera: a shutter at the wall's bottom-right corner (no tab bar since 2026-11-17).
+    /// The way to the camera: the coral button at the wall's foot, where the shutter is on the filming page.
     var cameraButton: some View {
-        Button { model.cameraRequested = true } label: {
-            ZStack {
-                Circle().strokeBorder(Color.labCream.opacity(0.9), lineWidth: 3)
-                Circle().fill(Color.labRed).padding(7)
-                Image(systemName: "camera.fill")
-                    .font(.system(.title3, weight: .semibold))
-                    .foregroundStyle(Color.labInk)
-            }
-            .frame(width: 68, height: 68)
-            .shadow(color: .black.opacity(0.45), radius: 10, y: 3)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "拍摄"))
+        Button { model.cameraRequested = true } label: { CoralFace(symbol: "camera") }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "拍摄"))
     }
 
     /// Deletes these pictures from Photos (iOS asks once more), then the photos from the library.
@@ -432,18 +492,6 @@ struct PhotoLibraryView: View {
         .accessibilityRemoveTraits(.isSelected)      // a checkmark symbol brings it along
         .contentShape(.accessibility, Circle())      // the circle, not the glass group's whole row
     }
-
-    var subtitle: String {
-        let edited = model.library.filter(\.isEdited).count
-        if model.library.isEmpty { return String(localized: "导入一组照片，统一调色") }
-        if selecting {
-            let (n, all) = showingSystemPhotos ? (selectedAssets.count, photosFeed.assets?.count ?? 0) : (selected.count, model.library.count)
-            return n == 0 ? String(localized: "轻点照片进行多选") : String(localized: "已选 \(n) 张 · 共 \(all) 张")
-        }
-        let today = model.library.filter { $0.captured && Calendar.current.isDateInToday($0.createdAt) }.count
-        return String(localized: "\(model.library.count) 张") + (today > 0 ? String(localized: " · 今天拍了 \(today) 张") : "") + String(localized: " · \(edited) 张已调色")
-    }
-
 }
 
 #if DEBUG

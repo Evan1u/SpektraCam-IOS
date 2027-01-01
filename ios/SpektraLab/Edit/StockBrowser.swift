@@ -36,11 +36,11 @@ struct NoFilmTile: View {
             .foregroundStyle(Color.labCream)
             .padding(.horizontal, 5)
             .frame(width: 168, height: 58)
-            .background(on ? Color.labRed.opacity(0.12) : Color.white.opacity(0.035),
+            .background(on ? Color.labRed.opacity(0.12) : Color.labTint(0.035),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(on ? Color.labRed.opacity(0.55) : Color.white.opacity(0.07), lineWidth: 1)
+                    .stroke(on ? Color.labRed.opacity(0.55) : Color.labTint(0.07), lineWidth: 1)
             }
         }
         .buttonStyle(.plain)
@@ -90,11 +90,11 @@ struct StockBrowser: View {
             .foregroundStyle(Color.labCream)
             .padding(.horizontal, 5)
             .frame(width: 168, height: 58)
-            .background(on ? Color.labRed.opacity(0.12) : Color.white.opacity(0.035),
+            .background(on ? Color.labRed.opacity(0.12) : Color.labTint(0.035),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(on ? Color.labRed.opacity(0.55) : Color.white.opacity(0.07), lineWidth: 1)
+                    .stroke(on ? Color.labRed.opacity(0.55) : Color.labTint(0.07), lineWidth: 1)
             }
         }
         .buttonStyle(.plain)

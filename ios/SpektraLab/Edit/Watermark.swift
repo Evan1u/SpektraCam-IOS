@@ -334,7 +334,7 @@ struct WatermarkPanel: View {
                     } label: {
                         Image(systemName: "plus").font(.title3)
                             .frame(width: 56, height: 56)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                            .background(Color.labTint(0.08), in: RoundedRectangle(cornerRadius: 8))
                     }
                     .accessibilityLabel(String(localized: "添加水印"))
                     ForEach(shelf.marks, id: \.self) { markTile($0) }

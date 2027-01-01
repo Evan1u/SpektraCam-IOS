@@ -1,0 +1,325 @@
+//  CameraView+Dials.swift — the phone's filming page: the picture, and round it three corner dials (film and paper, the
+//  camera's settings, the focal length), the shutter, and the small buttons at the bottom left.
+
+import SwiftUI
+
+extension CameraView {
+    enum TopDial { case film, camera }
+    /// The camera dial's inner ring.
+    enum DialMode: Int, CaseIterable {
+        case white, iso, shutter, exposure, format
+        var label: String {
+            switch self {
+            case .white: "WB"
+            case .iso: "ISO"
+            case .shutter: "S"
+            case .exposure: "EV"
+            case .format: "RAW"
+            }
+        }
+        var name: String {
+            switch self {
+            case .white: String(localized: "色温")
+            case .iso: "ISO"
+            case .shutter: String(localized: "快门")
+            case .exposure: String(localized: "曝光")
+            case .format: String(localized: "拍摄格式")
+            }
+        }
+    }
+
+    // MARK: the page
+
+    var dialLayout: some View { withFormatPanels(dialPage) }
+
+    private var dialPage: some View {
+        GeometryReader { g in
+            let size = g.size, s = size.width / 440
+            // 3:4 under the top strip; a short phone gives the picture what the strip and the foot leave.
+            let height = min(size.width * 4 / 3, max(size.height - 340 * s, 200))
+            ZStack(alignment: .topLeading) {
+                AnyView(viewfinderBox())
+                    .environment(\.colorScheme, .dark)
+                    .frame(width: height * 3 / 4, height: height)
+                    .overlay(alignment: .bottomTrailing) {
+                        if front && status.turnsFraming { frameTurnButton.padding(8).finderClear("frame", $finderControls) }
+                    }
+                    .overlay {
+                        // With a dial open, a tap on the picture only puts it away.
+                        if openDial != nil {
+                            Color.clear.contentShape(Rectangle())
+                                .onTapGesture { openDial = nil }
+                                .finderClear("dial", $finderControls)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .position(x: size.width / 2, y: 150 * s + height / 2)
+                AnyView(dialLine(size))
+                AnyView(cornerButtons(size))
+                shutterButton.dialSpot(220, -121, in: size)
+                modeSwitch().dialSpot(220, -192, in: size)
+                AnyView(focalDial(s)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                // The open one over the other.
+                AnyView(cameraDial(s)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .zIndex(openDial == .camera ? 2 : 1)
+                AnyView(filmDial(s)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .zIndex(openDial == .film ? 2 : 1)
+            }
+        }
+        .background(Color.labInk)
+        .sensoryFeedback(.impact(weight: .light), trigger: openDial) { _, _ in haptics }
+        .sheet(isPresented: $choosingRoll) {
+            rollSheet.presentationDetents([.medium, .large]).labSheetBackground().statusBarHidden(true)
+        }
+    }
+
+    /// One line between the dials: shutter, exposure and ISO; while a film is being chosen, what that film is good for.
+    private func dialLine(_ size: CGSize) -> some View {
+        let s = size.width / 440
+        return Group {
+            if openDial == .film {
+                Text(FilmWords.line(roll, model.catalog.stock(roll)))
+                    .font(.system(size: 13 * s))
+                    .lineLimit(2).multilineTextAlignment(.center)
+                    .frame(width: 210 * s)
+                    .dialSpot(326, 128, in: size)
+            } else {
+                HStack(spacing: 12 * s) {
+                    Text(shutterText(status.shutter).replacingOccurrences(of: " s", with: status.shutter >= 0.5 ? " s" : "")).fontWeight(.medium)
+                    Text("EV " + Self.evText(status.bias))
+                    Text("ISO \(Int(status.iso))")
+                }
+                .monospacedDigit()
+                .font(.system(size: (openDial == nil ? 15 : 14) * s))
+                .lineLimit(1).fixedSize()
+                .opacity(status.iso > 0 ? 1 : 0)
+                .contentShape(Rectangle())
+                .onTapGesture { openDial = .camera }
+                .accessibilityElement(children: .combine)
+                .dialSpot(openDial == nil ? 220 : 120, openDial == nil ? 112 : 134, in: size)
+            }
+        }
+        .foregroundStyle(Color.labCream)
+        .transaction { $0.animation = nil }
+    }
+
+    static func evText(_ ev: Float) -> String {
+        abs(ev) < 0.05 ? "0" : String(format: abs(ev - ev.rounded()) < 0.05 ? "%+.0f" : "%+.1f", ev)
+    }
+
+    // MARK: bottom left
+
+    private func cornerButtons(_ size: CGSize) -> some View {
+        let s = size.width / 440
+        return ZStack {
+            lastShotButton.scaleEffect(s).dialSpot(52, -155, in: size)
+            Button(action: flipCamera) { DialButtonFace(symbol: "arrow.triangle.2.circlepath", scale: s, turn: turn) }
+                .buttonStyle(.plain)
+                .disabled(camera.frontLens == nil || recordingSince != nil)
+                .opacity(recordingSince != nil ? 0.35 : 1)
+                .accessibilityLabel(String(localized: "切换前后摄像头"))
+                .dialSpot(120, -155, in: size)
+            Button(action: cycleFlash) {
+                DialButtonFace(symbol: flash == "on" ? "bolt" : flash == "auto" ? "bolt.badge.automatic" : "bolt.slash", scale: s, turn: turn)
+            }
+            .buttonStyle(.plain)
+            .disabled(!status.flash)
+            .opacity(status.flash ? 1 : 0.35)
+            .accessibilityLabel(String(localized: "闪光灯"))
+            .accessibilityValue(flash == "on" ? String(localized: "开") : flash == "auto" ? String(localized: "自动") : String(localized: "关"))
+            .dialSpot(52, -87, in: size)
+            dialMenu(s).dialSpot(120, -87, in: size)
+        }
+    }
+
+    private func dialMenu(_ s: CGFloat) -> some View {
+        Menu {
+            if !noFilm {
+                Section(String(localized: "下一格 \(CameraBody.nextFrame)")) {
+                    Toggle(String(localized: "取景显示胶片效果"), isOn: Binding(get: { filmLook }, set: { filmLook = $0; previewNoteTick += 1 }))
+                    if !roll.hasPrefix("recipe:") {
+                        Button {
+                            guard let look = model.rollRecipe(roll, paper: rollPaper) else { return }
+                            comboName = "\(model.shortFilmName(for: look.filmStock)) · \(model.shortFilmName(for: look.printStock))"
+                            savingCombo = true
+                        } label: { Label(String(localized: "把胶卷和这张相纸存为组合…"), systemImage: "star") }
+                    }
+                }
+            }
+            moreMenuItems
+        } label: { DialButtonFace(symbol: "ellipsis", scale: s, turn: turn) }
+            .accessibilityLabel(String(localized: "相机设置"))
+    }
+
+    // MARK: film and paper
+
+    private func filmDial(_ s: CGFloat) -> some View {
+        let rolls = model.dialRolls
+        let look = model.rollRecipe(roll, paper: rollPaper)
+        let papers: [DialStock]
+        if let look {
+            papers = model.catalog.isSlide(look.filmStock) ? [DialStock(id: "", name: String(localized: "幻灯片，不印相"))]
+                // A saved combination keeps its paper.
+                : roll.hasPrefix("recipe:") ? [model.dialStock(look.printStock)] : model.dialPapers(for: look.filmStock)
+        } else {
+            papers = [DialStock(id: "", name: String(localized: "不印相"))]
+        }
+        return FilmPaperDial(films: rolls, film: rolls.firstIndex { $0.id == roll } ?? 0,
+                             papers: papers, paper: papers.firstIndex { $0.id == look?.printStock } ?? 0, scale: s,
+                             open: Binding(get: { openDial == .film }, set: { openDial = $0 ? .film : nil }),
+                             pickFilm: { roll = $0 },
+                             pickPaper: { id in
+                                 guard !id.isEmpty, !roll.hasPrefix("recipe:"), !roll.isEmpty else { return }
+                                 // A recommended paper becomes this film's paper from now on; another, this visit only.
+                                 if StockCatalog.recommendedPapers(for: roll).contains(id) {
+                                     UserDefaults.standard.set(id, forKey: StockCatalog.filmPaperKey(roll))
+                                 }
+                                 paperPick = (roll, id)
+                             },
+                             all: { choosingRoll = true })
+    }
+
+    // MARK: the camera's settings
+
+    private static let shutters: [Double] = [1, 0.8, 0.6, 0.5, 0.4, 0.3, 1 / 4, 1 / 5, 1 / 6, 1 / 8, 1 / 10, 1 / 13, 1 / 15, 1 / 20, 1 / 25, 1 / 30,
+        1 / 40, 1 / 50, 1 / 60, 1 / 80, 1 / 100, 1 / 125, 1 / 160, 1 / 200, 1 / 250, 1 / 320, 1 / 400, 1 / 500, 1 / 640, 1 / 800, 1 / 1000,
+        1 / 1250, 1 / 1600, 1 / 2000, 1 / 2500, 1 / 3200, 1 / 4000, 1 / 5000, 1 / 6400, 1 / 8000, 1 / 10000, 1 / 12500, 1 / 16000]
+    private static let isos: [Double] = [25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000,
+                                         2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800]
+
+    /// A setting's marks: what each says, which is on, and what choosing one does.
+    private struct Marks { var labels: [String]; var index: Int; var pick: (Int) -> Void; var auto: (() -> Void)?; var isAuto: Bool }
+
+    private static func nearest(_ v: Double, in all: [Double]) -> Int {
+        all.indices.min { abs(log(all[$0] / max(v, 1e-9))) < abs(log(all[$1] / max(v, 1e-9))) } ?? 0
+    }
+
+    private func marks(_ mode: DialMode) -> Marks {
+        switch mode {
+        case .white:
+            let all = stride(from: 2500.0, through: 9000, by: 100).map { $0 }
+            return Marks(labels: all.map { "\(Int($0))" }, index: Self.nearest(Double(status.temperature), in: all), pick: {
+                status.temperature = Float(all[$0]); status.wbLocked = true; camera.setTemperature(Float(all[$0]))
+            }, auto: { status.wbLocked = false; camera.setTemperature(nil) }, isAuto: !status.wbLocked)
+        case .iso:
+            let fit = Self.isos.filter { $0 >= Double(status.minISO) * 0.99 && $0 <= Double(status.maxISO) * 1.01 }
+            let all = fit.isEmpty ? [Double(max(status.iso, 1))] : fit
+            return Marks(labels: all.map { "\(Int($0))" }, index: Self.nearest(Double(status.iso), in: all), pick: {
+                status.iso = Float(all[$0]); status.manual = true; camera.setManual(shutter: nil, iso: Float(all[$0]))
+            }, auto: { status.manual = false; camera.setAutoExposure() }, isAuto: !status.manual)
+        case .shutter:
+            let fit = Self.shutters.filter { $0 >= status.minShutter * 0.99 && $0 <= status.maxShutter * 1.01 }
+            let all = fit.isEmpty ? [max(status.shutter, 1e-4)] : fit
+            return Marks(labels: all.map { $0 >= 0.3 ? String(format: $0 == 1 ? "%.0f″" : "%.1f″", $0) : "\(Int((1 / $0).rounded()))" },
+                         index: Self.nearest(status.shutter, in: all), pick: {
+                status.shutter = all[$0]; status.manual = true; camera.setManual(shutter: all[$0], iso: nil)
+            }, auto: { status.manual = false; camera.setAutoExposure() }, isAuto: !status.manual)
+        case .exposure:
+            let low = Int((max(status.minBias, -3) * 3).rounded(.up)), high = Int((min(status.maxBias, 3) * 3).rounded(.down))
+            let all = (min(low, 0)...max(high, 0)).map { Float($0) / 3 }
+            let now = all.indices.min { abs(all[$0] - status.bias) < abs(all[$1] - status.bias) } ?? 0
+            return Marks(labels: all.map(Self.evText), index: now, pick: { status.bias = all[$0]; camera.setBias(all[$0]) },
+                         auto: { status.bias = 0; camera.setBias(0) }, isAuto: abs(status.bias) < 0.05)
+        case .format:
+            let all = CaptureMode.available(sizes: status.sizes, proRAW: status.proRAW, bayer: status.bayer)
+            return Marks(labels: all.map { $0.format == .raw ? "RAW" : ($0.format == .proRAW ? "Pro " : "HEIF ") + "\($0.megapixels)" },
+                         index: all.firstIndex { $0.format == chosen && ($0.format == .raw || $0.megapixels == status.megapixels) } ?? 0,
+                         pick: { format = all[$0].format.rawValue; sizeMP = all[$0].megapixels }, auto: nil, isAuto: false)
+        }
+    }
+
+    private func cameraDial(_ s: CGFloat) -> some View {
+        let marks = marks(dialMode)
+        let modes = DialMode.allCases
+        let values = DialRing(id: "value-\(dialMode.label)", inner: 133, outer: 206, count: marks.labels.count, index: marks.index, step: 17, rest: 135,
+                              live: dialMode != .format, name: dialMode.name, value: { marks.labels[$0] }, pick: marks.pick) { pen, i, angle, on in
+            let away = abs(angle - 135), seen = min(1, max(0, (44 - away) / 8))
+            guard seen > 0, marks.labels.indices.contains(i) else { return }
+            pen.tick(206, angle, on: on, opacity: seen)
+            if i > 0 { pen.tick(206, angle - 8.5, on: false, opacity: seen) }
+            pen.word(marks.labels[i], 179, angle, turn: angle - 180, size: on ? 18 : 15, medium: on,
+                     (on ? Color.labCream : .labDim).opacity(seen), anchor: .leading)
+        }
+        let kinds = DialRing(id: "mode", inner: 84, outer: 133, motion: .stands, count: modes.count, index: dialMode.rawValue, step: 16.5, rest: 102,
+                             name: String(localized: "相机设置"), value: { modes[$0].name }, pick: { dialMode = modes[$0] }) { pen, i, angle, on in
+            if on { pen.spot(109, angle, size: 17, .labCream) }
+            pen.word(modes[i].label, 109, angle, size: 13, medium: on, on ? .labOnCream : .labCream)
+        }
+        return CornerDial(corner: .topTrailing, rings: [values, kinds], hub: 84, scale: s, isOpen: openDial == .camera,
+                          name: String(localized: "相机设置"), open: { openDial = .camera }) { pen in
+            pen.arc(dialMode.name, 120, 135, font: .systemFont(ofSize: 15, weight: .medium), .labCream)
+            for a in [115.0, 125, 135, 145, 155] {
+                var line = Path()
+                line.move(to: pen.point(62, a)); line.addLine(to: pen.point(a == 135 ? 76 : 72, a))
+                pen.ctx.stroke(line, with: .color(Color.labCream.opacity(a == 135 ? 1 : 0.35)),
+                               style: StrokeStyle(lineWidth: (a == 135 ? 3 : 1.5) * s, lineCap: .round))
+            }
+        }
+        .disabled(recordingSince != nil && dialMode == .format)
+        .overlay(alignment: .topTrailing) {
+            if openDial == .camera {
+                Button { if let auto = marks.auto { auto() } else { choosingFormat = true } } label: {
+                    let on = marks.auto != nil && marks.isAuto
+                    Text(dialMode == .format ? String(localized: "说明") : dialMode == .exposure ? "0" : String(localized: "自动"))
+                        .font(.system(size: 14 * s, weight: on ? .medium : .regular))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .foregroundStyle(on ? Color.labOnCream : Color.labCream)
+                        .padding(.horizontal, 10 * s).frame(height: 30 * s).frame(minWidth: 44 * s)
+                        .background(on ? Color.labCream : Color.labPanel, in: Capsule())
+                        .frame(width: 74 * s, height: 72 * s)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(dialMode == .format ? String(localized: "拍摄格式") : marks.isAuto ? String(localized: "自动") : String(localized: "恢复自动"))
+                .offset(x: -3 * s, y: 5 * s)
+                .transition(.opacity)
+            }
+        }
+    }
+
+    // MARK: the focal length
+
+    private func focalDial(_ s: CGFloat) -> some View {
+        let labels: [String], index: Int, live: String, unit: String, pick: (Int) -> Void
+        if front {
+            let all = status.frontZooms, top = all.last ?? 1
+            labels = all.count > 1 ? all.map { String(format: "%.1f", $0 / top).replacingOccurrences(of: ".0", with: "") } : ["1"]
+            index = all.firstIndex { abs(frontZoom - $0) < 0.01 } ?? max(labels.count - 1, 0)
+            (live, unit) = (String(localized: "前置"), "")
+            pick = { i in
+                guard all.indices.contains(i) else { return }
+                frontZoom = all[i]
+                camera.rampZoom(all[i])
+            }
+        } else {
+            let all = stops.isEmpty ? [24] : stops
+            let now = all.firstIndex { $0 == nearestStop } ?? 0
+            // Between stops (a pinch) the chosen mark reads the zoom as it is.
+            labels = all.indices.map { lensText($0 == now ? focal : Double(all[$0]), selected: false) }
+            index = now
+            (live, unit) = lensLabel == "mm" ? (zoomText(focal), "×") : ("\(Int(focal.rounded()))", "mm")
+            pick = { glide(to: Double(all[$0])) }
+        }
+        let sign = lensLabel == "mm" && !front ? "" : "×"
+        let ring = DialRing(id: front ? "front" : "focal", inner: 100, outer: 203, count: labels.count, index: index, step: 19, rest: 225, live: false,
+                            name: String(localized: "焦段"), value: { labels[$0] }, pick: pick) { pen, i, angle, on in
+            let seen = min(1, max(0, (50 - abs(angle - 225)) / 8))
+            guard seen > 0, labels.indices.contains(i) else { return }
+            pen.tick(203, angle, on: on, opacity: seen)
+            if i > 0 { pen.tick(203, angle - 9.5, on: false, opacity: seen) }
+            pen.word(labels[i] + (on ? sign : ""), 159, angle, turn: angle - 225, size: on ? 24 : 17, medium: on, (on ? Color.labCream : .labDim).opacity(seen))
+        }
+        return CornerDial(corner: .bottomTrailing, rings: [ring], hub: 118, scale: s, name: String(localized: "焦段"))
+            .overlay(alignment: .bottomTrailing) {
+                VStack(spacing: 0) {
+                    Text(live).font(.system(size: (front ? 17 : 28) * s, weight: .medium)).monospacedDigit().foregroundStyle(Color.labCream)
+                    if !unit.isEmpty { Text(unit).font(.system(size: 14 * s)).foregroundStyle(Color.labDim) }
+                }
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .frame(width: 84 * s, height: 60 * s)
+                .offset(x: -9 * s, y: -22 * s)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+    }
+}

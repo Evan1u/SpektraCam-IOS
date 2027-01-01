@@ -60,7 +60,7 @@ struct LightTablePane: View {
         .onChange(of: immersive) { _, on in model.lightTableImmersive = on }
         .libraryNote(model)
         .background(Color.black.ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)      // a darkroom page whatever the app's theme; a preference here would turn the whole window dark
         // Open while shown; off screen the background develops stop at once (the engine is the editor's), the table
         // itself closes after 30 s (its textures) — coming back sooner finds it as it was.
         .task(id: active) {

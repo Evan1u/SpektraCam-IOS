@@ -251,7 +251,7 @@ extension CameraView {
             } else {
                 EmptyFilmMark()
             }
-            if pending > 0 { ProgressView().tint(.white) }
+            if pending > 0 { ProgressView().tint(lastPicture == nil ? Color.labCream : .white) }
         }
         .frame(width: 48, height: 48)
         .clipShape(RoundedRectangle(cornerRadius: 9))
@@ -270,7 +270,7 @@ extension CameraView {
             if model.developPending > 0 {
                 Text(String(localized: "冲洗中 \(model.developPending)"))
                     .font(.system(.caption2, weight: .bold).monospacedDigit())
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Color.labOnCream)
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(Color.labCream, in: Capsule())
                     .fixedSize()
@@ -312,12 +312,16 @@ extension CameraView {
     var shutterButton: some View {
         Button(action: pressShutter) {
             ZStack {
-                Circle().stroke(Color.labCream, lineWidth: 4).frame(width: 76, height: 76)
+                if phoneLayout {
+                    CoralFace(scale: windowSize.width / 440).opacity(blink ? 0.8 : 1)
+                } else {
+                    Circle().stroke(Color.labCream, lineWidth: 4).frame(width: 76, height: 76)
+                }
                 if recordingSince != nil {
                     RoundedRectangle(cornerRadius: 8).fill(Color.red).frame(width: 30, height: 30)
                 } else if videoMode {
                     Circle().fill(Color.red).frame(width: 62, height: 62)
-                } else {
+                } else if !phoneLayout {
                     Circle().fill(Color.labCream).frame(width: 62, height: 62)
                     Circle().fill(Color.labRed).frame(width: 10, height: 10).opacity(noFilm ? 0 : 1)
                         .scaleEffect(blink ? 0.85 : 1)
@@ -409,28 +413,30 @@ extension CameraView {
         }
     }
 
-    var flipButton: some View {
-        Button {
-            // As Camera: the last picture held and blurred turns away, the other camera's turns in, and the live
-            // picture comes back as the blur clears (a hard cut showed the lens swap: a black or sideways frame).
-            guard !flipping, !turningFrame else { return }
-            flipping = true
-            finder.beginTurn()
-            let swap = {
-                var still = Transaction(); still.disablesAnimations = true
-                withTransaction(still) { flipAngle = -90; front.toggle() }
-                if front, let f = camera.frontLens { frontZoom = 1; camera.use(f.device) }
-                else { lens = nil; aim(focal, hold: false) }      // back to the back camera at the focal length it had
-                withAnimation(.easeOut(duration: reduceMotion ? 0 : 0.2)) { flipAngle = 0 }
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(400))      // the new lens's first frames are in
-                    finder.endTurn()
-                    try? await Task.sleep(for: .milliseconds(300))      // the blur clearing (`clearing`)
-                    flipping = false
-                }
+    func flipCamera() {
+        // As Camera: the last picture held and blurred turns away, the other camera's turns in, and the live
+        // picture comes back as the blur clears (a hard cut showed the lens swap: a black or sideways frame).
+        guard !flipping, !turningFrame else { return }
+        flipping = true
+        finder.beginTurn()
+        let swap = {
+            var still = Transaction(); still.disablesAnimations = true
+            withTransaction(still) { flipAngle = -90; front.toggle() }
+            if front, let f = camera.frontLens { frontZoom = 1; camera.use(f.device) }
+            else { lens = nil; aim(focal, hold: false) }      // back to the back camera at the focal length it had
+            withAnimation(.easeOut(duration: reduceMotion ? 0 : 0.2)) { flipAngle = 0 }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))      // the new lens's first frames are in
+                finder.endTurn()
+                try? await Task.sleep(for: .milliseconds(300))      // the blur clearing (`clearing`)
+                flipping = false
             }
-            if reduceMotion { swap() } else { withAnimation(.easeIn(duration: 0.16)) { flipAngle = 90 } completion: { swap() } }
-        } label: {
+        }
+        if reduceMotion { swap() } else { withAnimation(.easeIn(duration: 0.16)) { flipAngle = 90 } completion: { swap() } }
+    }
+
+    var flipButton: some View {
+        Button(action: flipCamera) {
             Image(systemName: "arrow.triangle.2.circlepath")
                 .font(.system(.body, weight: .semibold))
                 .rotationEffect(.degrees(turn))

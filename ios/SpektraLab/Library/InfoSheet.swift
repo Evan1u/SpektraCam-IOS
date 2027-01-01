@@ -65,7 +65,7 @@ struct InfoSheet: View {
         .tint(Color.labRed)
         .presentationDetents([.medium, .large])
         .labSheetBackground()
-        .preferredColorScheme(.dark)
+        .labScheme()
         .task {
             capture = await model.captureInfo(for: id)
             reading = false

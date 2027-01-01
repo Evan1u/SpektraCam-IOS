@@ -42,6 +42,9 @@ struct CameraView: View {
     @State var baking = false
     @State var choosingRoll = false
     @State var choosingFormat = false
+    /// The phone's page (`dialLayout`): the top dial that is open, and the camera dial's setting.
+    @State var openDial: TopDial?
+    @State var dialMode = DialMode.shutter
     @State var savingCombo = false
     @State var renaming: SavedRecipe?
     /// A saved recipe with settings of its own whose ★ was tapped off: asked first (`favouriteButton`).
@@ -215,7 +218,7 @@ struct CameraView: View {
             .overlay(alignment: .bottom) {
                 // `inner` false: the folded Duo lays the stops and the panel into its floating foot itself.
                 // Sideways the shelf and the dials open in the black bars beside the box, only the stops stay on it.
-                if inner {
+                if inner && !phoneLayout {
                 VStack(spacing: 0) {
                     lensDial.padding(.bottom, 8)
                     if cardOpen {
@@ -259,35 +262,13 @@ struct CameraView: View {
         // black bars, settings left, shutter right; open and held upright (landscape frames), the phone's layout round a
         // 4:3 box; folded, the picture fills the screen and every control floats on it.
         Group {
-            if bare {
-                padLayout
-            } else if sideways {
-                sidewaysLayout
-            } else if fullScreen {
-                foldedLayout
+            if !phoneLayout {
+                // The wide windows keep their dark pages round the picture.
+                Group { if bare { padLayout } else if sideways { sidewaysLayout } else { foldedLayout } }
+                    .environment(\.colorScheme, .dark)
+                    .background(Color.black.ignoresSafeArea())
             } else {
-                // As Camera on the phone: the box sits low, just over the shutter; the room left over goes above it.
-                VStack(spacing: 0) {
-                    topBar
-                    Spacer(minLength: 4)
-                    viewfinderBox()
-                    Spacer(minLength: 20).frame(maxHeight: 20)   // measured against Camera on the 17 Pro Max
-                    // The settings card stands where the controls were (they keep the room, so the box never moves).
-                    controlRows
-                        .overlay {
-                            // The container stays, so the glass can materialize in and out of it.
-                            LabGlassGroup(spacing: 0) {
-                                if cardOpen {
-                                    adjustCard
-                                        .ignoresSafeArea(edges: .bottom)
-                                        .transition(Self.settingsTransition)
-                                }
-                            }
-                        }
-                }
-                .animation(Self.stripMotion, value: shelfOpen)
-                .animation(Self.stripMotion, value: pro)
-                .animation(Self.stripMotion, value: paramRow)
+                dialLayout
             }
         }
         // Format and size go to the camera together (one pipeline rebuild, `setMode`).
@@ -321,8 +302,7 @@ struct CameraView: View {
         }
         .onGeometryChange(for: Bool.self) { $0.size.width < 420 } action: { narrow = $0 }   // 17 Pro 402, 14 Pro 393, SE 375; Pro Max 440
         .frame(maxWidth: LabLayout.isWide(windowSize.width) ? .infinity : nil)
-        .background(Color.black.ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .background(Color.labInk.ignoresSafeArea())
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)   // a camera's controls sit in fixed rows around the viewfinder
         // Not while waiting off screen; not on the folded Duo either: its status bar has a strip of its own, the clock
         // over the settings column (a tap up there is the system's: Control Center).
@@ -339,6 +319,7 @@ struct CameraView: View {
             front = false
             frontLandscape = false
             paramRow = false
+            openDial = nil
             shelfOpen = false      // each visit starts on the bare picture, as Camera (the shelf now lies over it)
             pro = false
             camera.setFrontLandscape(false)
@@ -477,7 +458,17 @@ struct CameraView: View {
     }
 
     var moreMenu: some View {
-        Menu {
+        Menu { moreMenuItems } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(.body, weight: .semibold))
+                .rotationEffect(.degrees(turn))
+                .frame(width: 44, height: 44)
+                .labGlassInteractive(in: Circle())
+        }
+        .accessibilityLabel(String(localized: "相机设置"))
+    }
+
+    @ViewBuilder var moreMenuItems: some View {
             Toggle(String(localized: "同时存入“照片”"), isOn: $toPhotos)
             Divider()
             Picker(String(localized: "镜头显示"), selection: $lensLabel) {
@@ -488,14 +479,6 @@ struct CameraView: View {
             Toggle(String(localized: "水平仪"), isOn: $showLevel)
             Divider()
             Button { showingSettings = true } label: { Label(String(localized: "设置…"), systemImage: "gearshape") }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(.body, weight: .semibold))
-                .rotationEffect(.degrees(turn))
-                .frame(width: 44, height: 44)
-                .labGlassInteractive(in: Circle())
-        }
-        .accessibilityLabel(String(localized: "相机设置"))
     }
 
     func roundButton(_ symbol: String, _ label: String, _ run: @escaping () -> Void) -> some View {
@@ -513,6 +496,10 @@ struct CameraView: View {
     /// 拍摄格式: this lens's formats at their sizes, beside the shutter.
     // A sheet, not a system menu: a menu showed the titles only, and these choices need their explanation.
     var formatMenu: some View {
+        withFormatPanels(formatButton)
+    }
+
+    private var formatButton: some View {
         Button { if videoMode { choosingVideo = true } else { choosingFormat = true } } label: {
             HStack(spacing: 3) {
                 if videoMode {
@@ -534,6 +521,11 @@ struct CameraView: View {
         .accessibilityLabel(videoMode ? String(localized: "视频格式 \(videoSettings.label)，点按更改")
                                       : String(localized: "拍摄格式 \(chosen.title)，\(status.megapixels) MP，点按更改"))
         .disabled(recordingSince != nil)
+    }
+
+    /// What the format's button opens, over whatever page asks for it.
+    func withFormatPanels(_ content: some View) -> some View {
+        content
         .anchoredPanel(isPresented: $choosingVideo, anchored: LabLayout.isWide(windowSize.width),
                        arrowEdge: LabLayout.isWide(windowSize.width) ? .leading : .top) {
             VideoSheet(size: $videoSize, fps: $videoFPS, stabilization: $videoStabilization, codec: $videoCodec,

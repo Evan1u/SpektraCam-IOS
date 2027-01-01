@@ -42,7 +42,7 @@ struct FilmEffectsSheet: View {
                     .textInputAutocapitalization(.characters)
                     .padding(.horizontal, 10)
                     .frame(height: 36)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Color.labTint(0.06), in: RoundedRectangle(cornerRadius: 8))
                 Text(String(localized: "留空就印这款胶片自己的字样。建议用英文字母和数字，最多 24 个字符。"))
                     .font(.caption2)
                     .foregroundStyle(Color.labDim)
@@ -209,7 +209,7 @@ struct FilmEffectsSheet: View {
                         .textInputAutocapitalization(.never)
                         .font(.system(.footnote, design: .monospaced))
                         .padding(10)
-                        .background(Color.white.opacity(0.055),
+                        .background(Color.labTint(0.055),
                                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     Text(model.filmBorderEnabled
                          ? String(localized: "照片自己的快门、光圈、ISO 和焦距，可以改；清空就不印。120 印在片边留白，135 印在两格之间。")
@@ -239,11 +239,11 @@ struct FilmEffectsSheet: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 40)
-            .background(selected ? Color.labRed.opacity(0.14) : Color.white.opacity(0.045),
+            .background(selected ? Color.labRed.opacity(0.14) : Color.labTint(0.045),
                         in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .stroke(selected ? Color.labRed.opacity(0.6) : Color.white.opacity(0.08),
+                    .stroke(selected ? Color.labRed.opacity(0.6) : Color.labTint(0.08),
                             lineWidth: 1)
             }
         }
@@ -276,11 +276,11 @@ private struct LookField: View {
 private extension View {
     func effectCard() -> some View {
         padding(14)
-            .background(Color.white.opacity(0.045),
+            .background(Color.labTint(0.045),
                         in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(Color.white.opacity(0.075), lineWidth: 1)
+                    .stroke(Color.labTint(0.075), lineWidth: 1)
             }
     }
 }

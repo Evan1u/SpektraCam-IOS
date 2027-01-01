@@ -18,7 +18,7 @@ struct SpektraLabApp: App {
             ContentView()
                 .environment(model)
                 .modifier(LabWindowWidth())
-                .preferredColorScheme(.dark)
+                .labScheme()
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)   // the two largest sizes break every bar
         }
     }
@@ -30,7 +30,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var phase
 
     private var editing: Bool {
-        model.editingPhotoID != nil && !model.batchExporting
+        (model.editingPhotoID != nil || model.editor.turning) && !model.batchExporting
     }
 
     var body: some View {
@@ -41,7 +41,7 @@ struct ContentView: View {
                 MainTabs().transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.22), value: model.editingPhotoID)
+        .animation(.easeInOut(duration: 0.22), value: editing)
         // A long export or import: the screen does not lock over it.
         .onChange(of: model.exporting || model.batchExporting || model.libraryBusy != nil) { _, busy in
             UIApplication.shared.isIdleTimerDisabled = busy

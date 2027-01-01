@@ -102,6 +102,11 @@ final class EditorSessionStore {
     /// the editor. `ContentView` switches the whole screen on this.
     var editingPhotoID: UUID?
 
+    /// The wall the photo was opened from, in its order: a swipe in the editor goes along it.
+    @ObservationIgnored var wallOrder: [UUID] = []
+    /// Going from one photo to the next: the editor stays up though no photo is open for a moment.
+    var turning = false
+
     /// The photograph being opened: its session is made, with its own metering, frame number and gate, before the editor
     /// switches to it.
     @ObservationIgnored var openingPhotoID: UUID?

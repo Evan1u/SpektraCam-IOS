@@ -68,6 +68,8 @@ extension EditorView {
                             fingers = PictureFingers(zoom: zoom, pan: pan)
                         }
                 }
+            } else if model.editor.turning {
+                ProgressView().tint(Color.labCream)      // on its way to the next photo
             } else {
                 emptyState
             }
@@ -95,7 +97,8 @@ extension EditorView {
                 .transition(.opacity)
             }
 
-            if model.editor.pictureSize != nil {
+            // The dials' page has the film on its dial, and a hold on the picture for the original.
+            if model.editor.pictureSize != nil, !dialled {
                 VStack {
                     Spacer()
                     HStack(alignment: .bottom) {
@@ -112,7 +115,7 @@ extension EditorView {
                             // Hold to see the imported photograph (also: long-press the picture).
                             Label(String(localized: "原图"), systemImage: model.showingOriginal ? "eye.fill" : "eye")
                                 .font(.system(.caption2, weight: .semibold))
-                                .foregroundStyle(model.showingOriginal ? Color.black : Color.labCream)
+                                .foregroundStyle(model.showingOriginal ? Color.labOnCream : Color.labCream)
                                 .padding(.horizontal, 10)
                                 .frame(height: 30)
                                 .background(model.showingOriginal ? Color.labCream : Color.labInk.opacity(0.72), in: Capsule())
@@ -156,6 +159,7 @@ extension EditorView {
     /// Full screen and back; with the keyboard up, only the keyboard away.
     private func tapped() {
         guard ShareController.top?.view.endEditing(true) != true else { return }
+        if openDial != nil { openDial = nil; return }
         withAnimation(.snappy(duration: 0.24)) { immersive.toggle() }
     }
 
@@ -174,7 +178,13 @@ extension EditorView {
             let by = pan.translation(in: pan.view)
             fingers.drag(CGSize(width: by.x, height: by.y))
             follow(in: area)
-        case .ended, .cancelled: fingers.end(pinch: false, zoom: zoom, pan: self.pan)
+        case .ended, .cancelled:
+            fingers.end(pinch: false, zoom: zoom, pan: self.pan)
+            // The whole picture swiped aside: the wall's next photo, or the one before.
+            let by = pan.translation(in: pan.view)
+            if pan.state == .ended, dialled, zoom == 1, !handlesOnPicture, !model.pickingRepair, abs(by.x) > 60, abs(by.x) > 1.5 * abs(by.y) {
+                model.turnPhoto(by: by.x < 0 ? 1 : -1)
+            }
         default: break
         }
     }
