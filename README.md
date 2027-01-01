@@ -21,7 +21,7 @@ It is not on the App Store. You sign it with your own Apple account, and a free 
 
 > Install Spektra Cam on my iPhone. Read https://github.com/Evan1u/SpektraCam-IOS/blob/main/INSTALL.md and follow it. Ask me when you need me to tap or type something.
 
-To do it yourself, follow [INSTALL.md](INSTALL.md).
+To do it yourself, follow [INSTALL.md](INSTALL.md). **Don't use SideStore for now:** its Apple sign-in has been broken since late December 2026.
 
 Two things to know:
 

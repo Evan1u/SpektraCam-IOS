@@ -21,7 +21,7 @@
 
 > 帮我把 Spektra Cam 装到我的 iPhone 上。阅读 https://github.com/Evan1u/SpektraCam-IOS/blob/main/INSTALL.md 并照着做。需要我点击或输入时告诉我。
 
-想自己动手，照着 [INSTALL.md](INSTALL.md) 做。
+想自己动手，照着 [INSTALL.md](INSTALL.md) 做。**暂时不要用 SideStore：** 从 2026 年 12 月底起，它的 Apple 账户登录一直失败。
 
 有两点要知道：
 
