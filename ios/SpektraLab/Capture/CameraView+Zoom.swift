@@ -11,10 +11,18 @@ extension CameraView {
     /// The stops in the lens row: each lens's own, and twice the main and the telephoto where the sensor crops 2×
     /// natively (Apple's 2× and 8× on a 17 Pro) — on a 12 MP sensor that stop would only be digital zoom.
     var stops: [Int] {
+#if DEBUG
+        if samplesZoom { return [13, 24, 48, 100, 200] }
+#endif
         let own = camera.lenses.map(\.millimetres)
         let doubled = camera.lenses.filter { $0.device.deviceType != .builtInUltraWideCamera && $0.nativeDouble }
         return Array(Set(own + doubled.map { $0.millimetres * 2 })).sorted()
     }
+
+#if DEBUG
+    /// No camera, made-up settings (`DebugHooks.sampleCamera`): the focal dial moves `focal` alone.
+    private var samplesZoom: Bool { camera.lenses.isEmpty && DebugHooks.sampleCamera != nil }
+#endif
 
     /// The main camera's focal length: 1× (24 mm on a 48 MP main camera, 26 before).
     var mainMM: Double {
@@ -142,6 +150,9 @@ extension CameraView {
     /// The focal dial under a finger: the scene zooms with it. Longer, the lens in use crops until the finger is up (then
     /// `glide` puts the longer lens in at the same view); wider than that lens sees, the wider one has to come in at once.
     func dialZoom(_ mm: Double) {
+#if DEBUG
+        if samplesZoom { focal = mm; return }
+#endif
         if glideTask != nil {        // caught on the way to a longer lens: the camera is still on the old one
             glideTask?.cancel()
             glideTask = nil
@@ -170,6 +181,9 @@ extension CameraView {
     /// view and zooms out, and `focal` (the dial) waits for it. Bayer RAW cannot zoom at all, so there (and under Reduce
     /// Motion) it cuts.
     func glide(to mm: Double) {
+#if DEBUG
+        if samplesZoom { focal = mm; return }
+#endif
         let lenses = camera.lenses
         // Single-frame RAW cuts: the sensor cannot zoom, and the enlarged picture (`finderZoom`) would show the new
         // stop's crop of the old lens while it glided.

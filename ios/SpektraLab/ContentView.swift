@@ -46,6 +46,8 @@ struct EditorView: View {
     @State var dialEdit = DialEdit.light
     @State var openTool: String?
     @State var showingInfo = false
+    /// The drag on the picture came in from the screen's left edge: back (`dragged`).
+    @State var edgeDrag = false
     /// The dials' page; a wide window (an iPad, the Duo open) keeps the deck.
     var dialled: Bool { !LabLayout.isWide(windowSize.width) }
 

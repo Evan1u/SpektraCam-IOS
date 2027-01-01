@@ -158,9 +158,14 @@ extension EditorView {
 
     /// Full screen and back; with the keyboard up, only the keyboard away.
     private func tapped() {
-        guard ShareController.top?.view.endEditing(true) != true else { return }
+        // `endEditing` also answers yes with nothing being typed, so its answer does not tell.
+        if let page = ShareController.top?.view, Self.typing(in: page) { page.endEditing(true); return }
         if openDial != nil { openDial = nil; return }
         withAnimation(.snappy(duration: 0.24)) { immersive.toggle() }
+    }
+
+    private static func typing(in view: UIView) -> Bool {
+        view.isFirstResponder && view is UITextInput || view.subviews.contains(where: typing)
     }
 
     /// The whole picture, unzoomed.
@@ -175,7 +180,9 @@ extension EditorView {
         // From the screen's left edge: back, as everywhere on the phone. First out of an open tool, then to the photos.
         if dialled, !handlesOnPicture, !model.pickingRepair, !model.exporting {
             let by = pan.translation(in: nil)
-            if pan.location(in: nil).x - by.x < 36 {
+            // Settled as it begins: a second finger moves the place between them, not what the first one started.
+            if pan.state == .began { edgeDrag = pan.numberOfTouches == 1 && pan.location(in: nil).x - by.x < 36 }
+            if edgeDrag {
                 if pan.state == .ended, by.x > 60 || pan.velocity(in: nil).x > 500, by.x > abs(by.y) {
                     if openTool != nil { closeTool() } else { model.closeEditor() }
                 }

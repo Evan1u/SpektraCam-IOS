@@ -414,8 +414,9 @@ private struct ToolsDial: View {
                 pen.word(tools[i].title, 346, angle, turn: angle - 180, size: on ? 19 : 17, medium: on, (on ? Color.labCream : .labDim).opacity(seen), anchor: .leading, fit: 116)
                 if changed.contains(tools[i].id) { pen.spot(355, angle, size: 3, Color.labRed.opacity(seen)) }
             },
+            // The last group ends short of the Dynamic Island.
             DialRing(id: "stage", inner: 120, outer: 222, motion: .stands, count: stages.count, index: stages.firstIndex(of: now) ?? 0,
-                     step: 13, rest: 96.5, name: String(localized: "全部工具"), value: { tr(stages[$0].rawValue) }, pick: { stage = stages[$0] }) { pen, i, angle, on in
+                     step: 12.4, rest: 94.5, name: String(localized: "全部工具"), value: { tr(stages[$0].rawValue) }, pick: { stage = stages[$0] }) { pen, i, angle, on in
                 guard stages.indices.contains(i) else { return }
                 let title = tr(stages[i].rawValue)
                 if on {

@@ -199,6 +199,8 @@ struct CornerDial: View {
     private func position(_ ring: DialRing) -> Double { held[ring.id] ?? ring.place ?? Double(ring.index) }
     /// Under a finger, here or on the scene, the dial is where the finger has it: nothing to animate.
     private var moving: Bool { turn != nil || rings.contains { held[$0.id] == nil && ($0.place.map { abs($0 - $0.rounded()) > 0.001 } ?? false) } }
+    /// The camera's zoom goes at one speed all the way, and a ring that shows it goes with it; the others ease.
+    private var turning: Animation { rings.contains { $0.place != nil } ? .linear(duration: CameraView.glideTime) : .snappy(duration: 0.28) }
 
     var body: some View {
         DialFace(corner: corner, rings: rings, hub: hub, scale: scale, closed: closedRadius, shut: shut,
@@ -208,7 +210,7 @@ struct CornerDial: View {
             .contentShape(DialQuarter(corner: corner))
             .gesture(finger)
             .animation(.smooth(duration: 0.3), value: opened)
-            .animation(moving ? nil : .snappy(duration: 0.28), value: rings.map(position))
+            .animation(moving ? nil : turning, value: rings.map(position))
             .sensoryFeedback(.selection, trigger: ticks) { _, _ in haptics }
             // A mark picked elsewhere (the list of all films, the meter), or the pick taken up: the dial goes by it again.
             .onChange(of: rings.map { "\($0.id)\($0.index)" }) { _, _ in if turn == nil { held = [:] } }
