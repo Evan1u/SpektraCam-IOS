@@ -112,7 +112,7 @@ struct EditPresetPanel: View {
                 Label(String(localized: "把现在的后期存为预设…"), systemImage: "plus")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .background(Color.labTint(0.08), in: Capsule())
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color.labCream)
@@ -123,7 +123,7 @@ struct EditPresetPanel: View {
                         Button(g.title) { if on { groups.remove(g) } else { groups.insert(g) } }
                             .font(.footnote.weight(.semibold))
                             .padding(.horizontal, 10).frame(minHeight: 32)
-                            .background(on ? Color.labRed.opacity(0.4) : Color.white.opacity(0.08), in: Capsule())
+                            .background(on ? Color.labRed.opacity(0.4) : Color.labTint(0.08), in: Capsule())
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(on ? .isSelected : [])
                     }
@@ -164,7 +164,7 @@ struct EditPresetPanel: View {
                 Text(p.groupsLine).font(.caption).foregroundStyle(Color.labCream.opacity(0.6))
             }
             .padding(.horizontal, 14).frame(minHeight: 44)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+            .background(Color.labTint(0.06), in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
         .foregroundStyle(Color.labCream)

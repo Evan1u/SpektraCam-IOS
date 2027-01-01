@@ -21,21 +21,6 @@ extension PhotoLibraryView {
                         .foregroundStyle(Color.labCream.opacity(0.5))
                 }
                 Spacer()
-                Menu {
-                    StarChoices { n in
-                        model.rate(selected, n)
-                        model.libraryMessage = n == 0 ? String(localized: "已去掉 \(selected.count) 张的星级") : String(localized: "已给 \(selected.count) 张评 \(n) 星")
-                    }
-                } label: {
-                    Image(systemName: "star")
-                        .font(.system(.caption, weight: .semibold))
-                        .foregroundStyle(Color.labCream)
-                        .padding(.horizontal, 13)
-                        .frame(height: 32)
-                        .background(Color.white.opacity(0.16), in: Capsule())
-                }
-                .disabled(selected.isEmpty)
-                .accessibilityLabel(String(localized: "星级"))
                 let all = !selectablePhotoIDs.isEmpty && selected == selectablePhotoIDs
                 Button {
                     selected = all ? [] : selectablePhotoIDs
@@ -45,7 +30,7 @@ extension PhotoLibraryView {
                         .foregroundStyle(Color.labCream)
                         .padding(.horizontal, 13)
                         .frame(height: 32)
-                        .background(Color.white.opacity(0.16), in: Capsule())
+                        .background(Color.labTint(0.16), in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -101,7 +86,7 @@ extension PhotoLibraryView {
         .labGlassNote(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(Color.white.opacity(0.09), lineWidth: 1)
+                .stroke(Color.labTint(0.09), lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.36), radius: 26, y: 12)
         .padding(.horizontal, 12)
@@ -129,7 +114,7 @@ extension PhotoLibraryView {
                     .foregroundStyle(Color.labCream)
                     .padding(.horizontal, 11)
                     .frame(height: 30)
-                    .background(Color.white.opacity(0.16), in: Capsule())
+                    .background(Color.labTint(0.16), in: Capsule())
             }
             .buttonStyle(.plain)
         }

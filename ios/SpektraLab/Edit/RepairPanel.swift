@@ -42,6 +42,7 @@ struct RepairPanel: View {
                 Note(help(picked))
             }
         }
+        .onAppear { model.setEdgeAside(true, for: "repair") }
         .onChange(of: refusal == nil, initial: true) { _, can in
             model.pickingRepair = can
             model.editor.repairNote = nil       // a search of the last visit may have ended after it
@@ -49,6 +50,7 @@ struct RepairPanel: View {
         // The next one is another kind than the picked one: let that go, or its controls would seem to be the next one's.
         .onChange(of: line) { _, _ in model.editor.repairPicked = nil }
         .onDisappear {
+            model.setEdgeAside(false, for: "repair")
             model.pickingRepair = false
             model.editor.repairPicked = nil
             model.editor.repairHeld = nil

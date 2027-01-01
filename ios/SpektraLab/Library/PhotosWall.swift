@@ -100,8 +100,7 @@ extension PhotoLibraryView {
                 // A photo with a look shows how it develops; the rest show the original.
                 var face = TileFace(picture: photo.map { .kept($0.thumbnail) } ?? .asset(asset))
                 face.selected = selecting ? chosen.contains(asset.localIdentifier) : nil
-                if let photo, level < 10 { face.edited = photo.isEdited }
-                if let photo, level < 5 { face.name = model.shortFilmName(for: photo.recipe.filmID) }
+                if let photo, level < 10 { face.favorite = photo.favorite }
                 return face
             },
             large: { i in
@@ -117,6 +116,7 @@ extension PhotoLibraryView {
             tap: { i in
                 let id = assets.object(at: i).localIdentifier
                 if !selecting {
+                    model.editor.wallOrder = []
                     Task { @MainActor in await model.openAsset(id) }
                 } else if let k = selectedAssets.firstIndex(of: id) {
                     selectedAssets.remove(at: k)
@@ -131,7 +131,7 @@ extension PhotoLibraryView {
         if photosFeed.denied {
             VStack(spacing: 10) {
                 Text(String(localized: "没有相册权限")).font(.headline).foregroundStyle(Color.labCream)
-                Text(String(localized: "在“设置 > Spektra Cam > 照片”里选“所有照片”，或把来源改回 Spektra Cam 图库。"))
+                Text(String(localized: "在“设置 > Spektra Cam > 照片”里选“所有照片”。"))
                     .font(.footnote)
                     .foregroundStyle(Color.labDim)
                     .multilineTextAlignment(.center)
@@ -165,7 +165,7 @@ struct PhotoAlbumMenu: View {
             .foregroundStyle(Color.labCream.opacity(0.8))
             .padding(.horizontal, 11)
             .frame(height: 30)
-            .background(Color.white.opacity(0.07), in: Capsule())
+            .background(Color.labTint(0.07), in: Capsule())
         }
         .accessibilityLabel(String(localized: "相簿：\(feed.album.title)"))
     }

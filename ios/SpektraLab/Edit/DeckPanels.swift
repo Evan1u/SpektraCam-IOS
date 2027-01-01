@@ -78,10 +78,10 @@ struct ChipRow: View {
                         Button { pick(value) } label: {
                             Text(label)
                                 .font(.system(.caption2, weight: on ? .semibold : .medium))
-                                .foregroundStyle(on ? Color.black : Color.labCream)
+                                .foregroundStyle(on ? Color.labOnCream : Color.labCream)
                                 .padding(.horizontal, 10)
                                 .frame(height: 26)
-                                .background(on ? Color.labCream : Color.white.opacity(0.08), in: Capsule())
+                                .background(on ? Color.labCream : Color.labTint(0.08), in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(on ? .isSelected : [])
@@ -163,7 +163,7 @@ struct StockPanel: View {
                         .foregroundStyle(Color.labCream.opacity(0.8))
                         .padding(.horizontal, 8)
                         .frame(height: 24)
-                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .background(Color.labTint(0.08), in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "用这张照片对比全部胶片"))
@@ -183,7 +183,7 @@ struct StockPanel: View {
                     .foregroundStyle(Color.labCream.opacity(0.8))
                     .padding(.horizontal, 8)
                     .frame(height: 24)
-                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .background(Color.labTint(0.08), in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(papers ? String(localized: "查看全部相纸") : String(localized: "查看全部胶片"))
@@ -219,21 +219,7 @@ struct DecodeCurvePanel: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            VStack(spacing: 4) {
-                ForEach(CurveChannel.allCases) { c in
-                    Button { channel = c } label: {
-                        Text(c.tab)
-                            .font(.system(.caption2, weight: channel == c ? .semibold : .medium))
-                            .lineLimit(1).minimumScaleFactor(0.6)
-                            .foregroundStyle(channel == c ? Color.labCream : Color.labDim)
-                            .frame(width: 44, height: 24)
-                            .background(channel == c ? Color.white.opacity(0.1) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(channel == c ? .isSelected : [])
-                }
-            }
+            CurveTabs(channel: $channel, height: 27)
             CurveEditor(curve: Binding(get: { model.sceneCurve[channel] },
                                        set: { var c = model.sceneCurve; c[channel] = $0; model.setSceneCurve(c) }),
                         tint: channel.tint)

@@ -8,7 +8,7 @@ The engine is `engine/` (gitignored): upstream's 2.5.0 (commit `364c505`; the re
 (exceptions become errors; a full-size render's big planes go in files; planes the GPU refused to make are made again
 next time; the simulator can render). Pieces of upstream's
 Mac app were copied and trimmed where a file says so. Minimum iOS 18, iPhone and iPad, Swift 6 with strict concurrency. Published as
-**Spektra Cam** (`io.github.hlyu3.spektracam`).
+**Spektra Cam** (`io.github.evan1u.spektracam`).
 
 ## 1. Targets
 

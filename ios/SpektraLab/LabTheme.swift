@@ -8,15 +8,48 @@ import UIKit
 import UniformTypeIdentifiers
 
 extension Color {
-    /// The pages' ground: pure black since 2026-12-07 (the owner: one with the camera and the status bar).
-    static var labInk: Color { .black }
-    static var labPanel: Color { .black }   // black since 2026-12-07 (the owner), was graphite
-    /// Paper white.
-    static var labCream: Color { Color(red: 0.965, green: 0.945, blue: 0.905) }
-    /// Second-rank words, 5.8:1 on the panels. The system's `.secondary` comes out at 3:1 on glass: only for what is off.
-    static var labDim: Color { labCream.opacity(0.6) }
-    /// The accent: a safelight through an amber filter. Named `labRed` from the old palette (every screen uses it).
-    static var labRed: Color { Color(red: 0.937, green: 0.604, blue: 0.188) }
+    /// A colour for each theme. Pages that stay dark whatever the theme (the light table, cropping, the picture's own
+    /// notes) set `colorScheme` to dark and get the second one.
+    static func lab(_ light: UInt32, _ dark: UInt32) -> Color {
+        func ui(_ hex: UInt32) -> UIColor {
+            UIColor(red: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+        }
+        let (l, d) = (ui(light), ui(dark))
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? d : l })
+    }
+
+    /// The pages' ground ("ink" from the old, dark-only palette): cream paper, or warm charcoal.
+    static let labInk = lab(0xfaf9f5, 0x262624)
+    /// A surface on the ground: cards, round buttons, a dial's outer ring.
+    static let labPanel = lab(0xefe9de, 0x30302e)
+    /// A surface on a surface: a dial's inner ring.
+    static let labPanelStrong = lab(0xe8e0d2, 0x3d3d3a)
+    static let labHairline = lab(0xe6dfd8, 0x3d3d3a)
+    /// Words and icons ("cream" from the old palette): near-black on paper, paper on charcoal.
+    static let labCream = lab(0x141413, 0xfaf9f5)
+    /// Words on a surface filled with `labCream`.
+    static let labOnCream = lab(0xfaf9f5, 0x141413)
+    /// Second-rank words.
+    static let labDim = lab(0x6c6a64, 0xa3a199)
+    /// The accent: coral. Named `labRed` from the old palette (every screen uses it).
+    static let labRed = lab(0xcc785c, 0xcc785c)
+    /// Words that say something failed.
+    static let labAlarm = lab(0xa63d24, 0xff9980)
+    /// A faint surface of the words' own colour, where a dark page would lay a little white.
+    static func labTint(_ opacity: Double) -> Color { labCream.opacity(opacity) }
+}
+
+/// Light by default (Evan, 2027-01-01); dark or the phone's own in Settings › General.
+struct LabScheme: ViewModifier {
+    static let key = "SpektraLab.appearance"
+    @AppStorage(LabScheme.key) private var appearance = "light"
+    func body(content: Content) -> some View {
+        content.preferredColorScheme(appearance == "dark" ? .dark : appearance == "system" ? nil : .light)
+    }
+}
+
+extension View {
+    func labScheme() -> some View { modifier(LabScheme()) }
 }
 
 extension View {
@@ -44,7 +77,7 @@ extension View {
         } else {
             background(tint, in: shape)
                 .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.stroke(Color.white.opacity(0.12), lineWidth: 1))
+                .overlay(shape.stroke(Color.labTint(0.12), lineWidth: 1))
         }
     }
 }
@@ -80,7 +113,7 @@ struct LabGlassSurface<S: Shape>: ViewModifier {
             content.glassEffect(active ? (interactive ? .regular.interactive() : .regular) : .clear, in: shape)
         } else if active {
             content.background(.ultraThinMaterial, in: shape)
-                .overlay(shape.stroke(Color.white.opacity(0.10), lineWidth: 1))
+                .overlay(shape.stroke(Color.labTint(0.10), lineWidth: 1))
         } else {
             content
         }
@@ -100,9 +133,9 @@ struct LabGlassGroup<Content: View>: View {
     }
 }
 
-/// Every page's ground: plain black (2026-12-07; was graphite + an amber glow + grain).
+/// Every page's ground.
 struct LabBackdrop: View {
-    var body: some View { Color.black.ignoresSafeArea() }
+    var body: some View { Color.labInk.ignoresSafeArea() }
 }
 
 // MARK: - one layout for every screen

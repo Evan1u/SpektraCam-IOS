@@ -16,6 +16,9 @@
 //    _FIND_CHECK=n         自动查找 over n photos of the library, dust then scratches: time, memory, how many; changes nothing
 //    _LIBRARY=scratch      an empty library in tmp/ in place of the owner's (a phone's photos stay out of it); with _PATH=<file in
 //                          tmp/> to bring a photo in, and _EXPORT, after which both are removed
+//    _PAGE=camera|settings  that page open after launch (settings: on 通用, with the appearance picker)
+//    _DIAL=film|camera|tools  that dial open, on the filming page (_PAGE=camera) or the editor's
+//    _CAMERA=sample        where there is no camera (the simulator): made-up settings, so the filming page's dials have marks
 //    _FRAME=<n>            the camera's next frame number (what an import by _PATH moved on, put back)
 //  Editor (`EditorView`), on the open photo — these CHANGE it; _HISTORY_TO=0 takes it back:
 //    _EXPORT=<heif|jpeg|tiff16|png>[,…] export the open photo to files, logging estimate vs real size (_EXPORT_MP=<n>[,…] megapixels, each)
@@ -37,6 +40,9 @@ private let testEnvironment = ProcessInfo.processInfo.environment
 enum DebugHooks {
     /// _LIBRARY=scratch: an empty library in tmp/ in place of the owner's, which is not even opened.
     static let scratchLibrary: URL? = test("LIBRARY") == "scratch" ? .temporaryDirectory.appending(path: "scratch-library", directoryHint: .isDirectory) : nil
+    static let page = test("PAGE"), dial = test("DIAL")
+    static let sampleCamera: CameraController.Status? = test("CAMERA") == "sample"
+        ? .init(shutter: 1 / 125, iso: 100, proRAW: true, bayer: true, flash: true, megapixels: 12, sizes: [12, 24, 48]) : nil
 }
 
 private func test(_ name: String) -> String? {
@@ -89,6 +95,7 @@ extension ContentView {
         if test("IMPORT_ONLY") != "1", model.library.indices.contains(index) {
             await model.openLibraryPhoto(model.library[index].id)
         }
+        if DebugHooks.page == "camera" { await pause(2); model.cameraRequested = true }
         let environment = testEnvironment
         if let json = test("BENCH") { await bench(json) }
         if let n = test("FIND_CHECK").flatMap(Int.init) { await findCheck(n) }
@@ -393,7 +400,9 @@ extension EditorView {
         if let tool = test("TOOL").flatMap({ id in EditTool.all.first { $0.id == id } }) {
             stage = tool.stage
             chosenTool[tool.stage] = tool.id
+            if dialled { openTool = tool.id }
         }
+        if DebugHooks.dial == "film" { openDial = .film } else if DebugHooks.dial == "tools" { openDial = .tools }
         if let x = test("ZOOM").flatMap(Double.init) { await pause(1); zoom = CGFloat(x) }     // after the page's own `showWhole`
         if let at = test("PAN")?.split(separator: ",").compactMap({ Double($0) }), at.count == 2 { pan = CGSize(width: at[0], height: at[1]) }
         fingers = PictureFingers(zoom: zoom, pan: pan)

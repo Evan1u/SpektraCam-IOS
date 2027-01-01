@@ -48,7 +48,7 @@
 		</dict>
 	</dict>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.hlyu3.spektracam</string>
+	<string>io.github.evan1u.spektracam</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -73,6 +73,11 @@
 	<string>Spektra Cam 需要保存你冲洗出的照片到相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>从相册添加的照片只关联、不复制：Spektra Cam 读取相册里的原图来冲洗，不会改动它们。你选择替换或删除成片时，也要靠它找到旧的那张。</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>EBGaramond-Regular.ttf</string>
+		<string>EBGaramond-Medium.ttf</string>
+	</array>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>

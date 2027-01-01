@@ -100,11 +100,11 @@ struct StockTile: View, Equatable {
             .padding(.horizontal, 5)
             .padding(.vertical, 5)
             .frame(width: 168, height: 58, alignment: .leading)
-            .background(selected ? Color.labRed.opacity(0.12) : Color.white.opacity(0.035),
+            .background(selected ? Color.labRed.opacity(0.12) : Color.labTint(0.035),
                         in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .stroke(selected ? Color.labRed : Color.white.opacity(0.08),
+                    .stroke(selected ? Color.labRed : Color.labTint(0.08),
                             lineWidth: selected ? 1.5 : 1)
             }
         }

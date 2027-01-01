@@ -40,7 +40,7 @@ struct MainTabs: View {
             let w = geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing
             let h = geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
             ZStack {
-                Color.black.ignoresSafeArea()
+                Color.labInk.ignoresSafeArea()
                 PhotoLibraryView()
                     // Under a pushed page, as in a navigation stack: a third of the way left, dimmed.
                     .offset(x: place == .table && !reduceMotion ? -w * 0.3 : 0)
@@ -59,16 +59,21 @@ struct MainTabs: View {
                 }
                 if mounted.contains(.camera) {
                     ZStack {
-                        Color.black.ignoresSafeArea()
+                        Color.labInk.ignoresSafeArea()
                         CameraView(model: model, close: closeCamera, active: live == .camera)
                     }
                     // The window's width whatever its rows need: a page 400 pt wide at least widened the stack on a
                     // narrower phone, and the wall under it was laid out past the right edge.
                     .frame(minWidth: 0, maxWidth: .infinity)
+                    // One piece while it slides: a part with its own animation (the exposure line) went ahead of the page.
+                    .geometryGroup()
+                    .offset(y: place == .camera || reduceMotion ? 0 : h)
+                    // Outside the offset: inside it, the insets changed as the page rose and the picture grew with them.
                     // The folded Duo: the camera's settings column stands in the status bar strip, so the page reaches
                     // into it (a moving page takes taps only inside its own frame; the column alone reaching out did not).
-                    .ignoresSafeArea(edges: LabLayout.cameraInStrip(width: geo.size.width, trailing: geo.safeAreaInsets.trailing) ? .trailing : [])
-                    .offset(y: place == .camera || reduceMotion ? 0 : h)
+                    .ignoresSafeArea(edges: LabLayout.cameraInStrip(width: geo.size.width, trailing: geo.safeAreaInsets.trailing) ? .trailing
+                                     // The phone's dials stand in the screen's own corners.
+                                     : LabLayout.isWide(geo.size.width) ? [] : .all)
                     .opacity(place == .camera || !reduceMotion ? 1 : 0)
                     .allowsHitTesting(place == .camera)
                     .unheard(place != .camera)

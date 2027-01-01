@@ -28,12 +28,15 @@
 		52A538842517C5DA691BE5AF /* CameraController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraController.swift; sourceTree = "<group>"; };
 		1527DD65FDFA390CB2768C87 /* CameraPieces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPieces.swift; sourceTree = "<group>"; };
 		866B2BD31050C6FD674EA61D /* CameraView+Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraView+Controls.swift"; sourceTree = "<group>"; };
+		9094F71B602962CEA4D70314 /* CameraView+Dials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraView+Dials.swift"; sourceTree = "<group>"; };
 		62C7289E33B1D2AA2BD02EF0 /* CameraView+Landscape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraView+Landscape.swift"; sourceTree = "<group>"; };
 		091C11A7B893B4F8485A3A9B /* CameraView+Viewfinder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraView+Viewfinder.swift"; sourceTree = "<group>"; };
 		3577AD25E86A316A9105460B /* CameraView+Zoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraView+Zoom.swift"; sourceTree = "<group>"; };
 		79CABA3BA4F03790402F16E4 /* CameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraView.swift; sourceTree = "<group>"; };
 		34A8AA6465A782FFA1EAD241 /* FilmVideoRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmVideoRecorder.swift; sourceTree = "<group>"; };
 		B416C9C160B7ED1FE5400EA3 /* FilmViewfinder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmViewfinder.swift; sourceTree = "<group>"; };
+		0207803A6D041FF2E1CDB2A1 /* FusedZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FusedZoom.swift; sourceTree = "<group>"; };
+		520EDBCA251CFC221A75EE1E /* LiveFilmEdge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveFilmEdge.swift; sourceTree = "<group>"; };
 		51653E38654B7AEE84995CDF /* VideoSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoSettings.swift; sourceTree = "<group>"; };
 		C759B18B7DC2E7FB973FE86E /* ViewfinderCalibration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewfinderCalibration.swift; sourceTree = "<group>"; };
 		E7E29C3CEA502CB0068A2594 /* Capture */ = {
@@ -42,16 +45,32 @@
 				52A538842517C5DA691BE5AF /* CameraController.swift */,
 				1527DD65FDFA390CB2768C87 /* CameraPieces.swift */,
 				866B2BD31050C6FD674EA61D /* CameraView+Controls.swift */,
+				9094F71B602962CEA4D70314 /* CameraView+Dials.swift */,
 				62C7289E33B1D2AA2BD02EF0 /* CameraView+Landscape.swift */,
 				091C11A7B893B4F8485A3A9B /* CameraView+Viewfinder.swift */,
 				3577AD25E86A316A9105460B /* CameraView+Zoom.swift */,
 				79CABA3BA4F03790402F16E4 /* CameraView.swift */,
 				34A8AA6465A782FFA1EAD241 /* FilmVideoRecorder.swift */,
 				B416C9C160B7ED1FE5400EA3 /* FilmViewfinder.swift */,
+				0207803A6D041FF2E1CDB2A1 /* FusedZoom.swift */,
+				520EDBCA251CFC221A75EE1E /* LiveFilmEdge.swift */,
 				51653E38654B7AEE84995CDF /* VideoSettings.swift */,
 				C759B18B7DC2E7FB973FE86E /* ViewfinderCalibration.swift */,
 			);
 			path = Capture;
+			sourceTree = "<group>";
+		};
+		E4A5C22146B7E92598A29205 /* CornerDial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CornerDial.swift; sourceTree = "<group>"; };
+		54CE86F5470694A303A97148 /* DialLook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DialLook.swift; sourceTree = "<group>"; };
+		55B1B3950D37306A086021C4 /* FilmPaperDial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmPaperDial.swift; sourceTree = "<group>"; };
+		EFAC5EE0316484968BA15BF6 /* Dial */ = {
+			isa = PBXGroup;
+			children = (
+				E4A5C22146B7E92598A29205 /* CornerDial.swift */,
+				54CE86F5470694A303A97148 /* DialLook.swift */,
+				55B1B3950D37306A086021C4 /* FilmPaperDial.swift */,
+			);
+			path = Dial;
 			sourceTree = "<group>";
 		};
 		B0CD24266E7DB1CB34C3C2FA /* Adjustments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Adjustments.swift; sourceTree = "<group>"; };
@@ -66,6 +85,7 @@
 		DF4CB039AA34DF7494964206 /* EditorLeafViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorLeafViews.swift; sourceTree = "<group>"; };
 		F7826BD12D38BF030E5261EA /* EditorNotices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorNotices.swift; sourceTree = "<group>"; };
 		C86145181EFA97882FB2B133 /* EditorPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorPicture.swift; sourceTree = "<group>"; };
+		898CA5F6DC8BAE3E934B0ADF /* EditorView+Dials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EditorView+Dials.swift"; sourceTree = "<group>"; };
 		5032C1BF163C84D71DEB6240 /* EditPresets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditPresets.swift; sourceTree = "<group>"; };
 		42D94E07585FFD5F9675F37D /* FilmEffectsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmEffectsSheet.swift; sourceTree = "<group>"; };
 		1C84D4755E797861465D1EC5 /* FilmGridSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmGridSheet.swift; sourceTree = "<group>"; };
@@ -109,6 +129,7 @@
 				DF4CB039AA34DF7494964206 /* EditorLeafViews.swift */,
 				F7826BD12D38BF030E5261EA /* EditorNotices.swift */,
 				C86145181EFA97882FB2B133 /* EditorPicture.swift */,
+				898CA5F6DC8BAE3E934B0ADF /* EditorView+Dials.swift */,
 				5032C1BF163C84D71DEB6240 /* EditPresets.swift */,
 				42D94E07585FFD5F9675F37D /* FilmEffectsSheet.swift */,
 				1C84D4755E797861465D1EC5 /* FilmGridSheet.swift */,
@@ -139,6 +160,19 @@
 				EE1BD9A5697E0001D981D10A /* WatermarkPlacement.swift */,
 			);
 			path = Edit;
+			sourceTree = "<group>";
+		};
+		7E023F9D054BFC17C41BE012 /* EBGaramond-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "EBGaramond-Medium.ttf"; sourceTree = "<group>"; };
+		3A6D4B74340A42EADE668172 /* EBGaramond-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "EBGaramond-OFL.txt"; sourceTree = "<group>"; };
+		E915861F68C57EEEAB114679 /* EBGaramond-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "EBGaramond-Regular.ttf"; sourceTree = "<group>"; };
+		D6542BF2D52FA058C047CF94 /* Fonts */ = {
+			isa = PBXGroup;
+			children = (
+				7E023F9D054BFC17C41BE012 /* EBGaramond-Medium.ttf */,
+				3A6D4B74340A42EADE668172 /* EBGaramond-OFL.txt */,
+				E915861F68C57EEEAB114679 /* EBGaramond-Regular.ttf */,
+			);
+			path = Fonts;
 			sourceTree = "<group>";
 		};
 		744ADE80DEC00B8F39D14859 /* HDRExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HDRExport.swift; sourceTree = "<group>"; };
@@ -432,7 +466,9 @@
 				89E16FC080E6CEAED03F1090 /* Assets.xcassets */,
 				82BC613FBF20D36E130F8DB1 /* Canvas */,
 				E7E29C3CEA502CB0068A2594 /* Capture */,
+				EFAC5EE0316484968BA15BF6 /* Dial */,
 				6F2E613BD707C2C2300FC122 /* Edit */,
+				D6542BF2D52FA058C047CF94 /* Fonts */,
 				50D8CF071ABA2AE4B2DC4D37 /* HDR */,
 				CB77A531F6BDF61993E7E131 /* Import */,
 				F39D99A934E4B724D250ABD8 /* Library */,
@@ -766,14 +802,20 @@
 		83CADA8B4FD9D2E9A25F8727 /* CameraController.swift */ = {isa = PBXBuildFile; fileRef = 52A538842517C5DA691BE5AF /* CameraController.swift */; };
 		B2EA019C9D1A0A51A02C96E9 /* CameraPieces.swift */ = {isa = PBXBuildFile; fileRef = 1527DD65FDFA390CB2768C87 /* CameraPieces.swift */; };
 		92636F1EF44A8BC7DADF7B23 /* CameraView+Controls.swift */ = {isa = PBXBuildFile; fileRef = 866B2BD31050C6FD674EA61D /* CameraView+Controls.swift */; };
+		02FB116356B0E76E495DF9BA /* CameraView+Dials.swift */ = {isa = PBXBuildFile; fileRef = 9094F71B602962CEA4D70314 /* CameraView+Dials.swift */; };
 		0680FAB859BE0B525B217AB8 /* CameraView+Landscape.swift */ = {isa = PBXBuildFile; fileRef = 62C7289E33B1D2AA2BD02EF0 /* CameraView+Landscape.swift */; };
 		892BD288458407CDBC78EB93 /* CameraView+Viewfinder.swift */ = {isa = PBXBuildFile; fileRef = 091C11A7B893B4F8485A3A9B /* CameraView+Viewfinder.swift */; };
 		6551994A68A64BE77729BB0F /* CameraView+Zoom.swift */ = {isa = PBXBuildFile; fileRef = 3577AD25E86A316A9105460B /* CameraView+Zoom.swift */; };
 		AB44C8CFF36B5CF8AEE7F90F /* CameraView.swift */ = {isa = PBXBuildFile; fileRef = 79CABA3BA4F03790402F16E4 /* CameraView.swift */; };
 		E8F55FDCE32983345EADFEE8 /* FilmVideoRecorder.swift */ = {isa = PBXBuildFile; fileRef = 34A8AA6465A782FFA1EAD241 /* FilmVideoRecorder.swift */; };
 		B919C1A93DA578384525C954 /* FilmViewfinder.swift */ = {isa = PBXBuildFile; fileRef = B416C9C160B7ED1FE5400EA3 /* FilmViewfinder.swift */; };
+		D22298FAD94ACD67D77FDF1D /* FusedZoom.swift */ = {isa = PBXBuildFile; fileRef = 0207803A6D041FF2E1CDB2A1 /* FusedZoom.swift */; };
+		068572380C2CD3FCC6113342 /* LiveFilmEdge.swift */ = {isa = PBXBuildFile; fileRef = 520EDBCA251CFC221A75EE1E /* LiveFilmEdge.swift */; };
 		EB695577A8E31F8AB053AF83 /* VideoSettings.swift */ = {isa = PBXBuildFile; fileRef = 51653E38654B7AEE84995CDF /* VideoSettings.swift */; };
 		A91DE67A4A8FB98834328B3E /* ViewfinderCalibration.swift */ = {isa = PBXBuildFile; fileRef = C759B18B7DC2E7FB973FE86E /* ViewfinderCalibration.swift */; };
+		62084F52BEC60F28BAE8BACC /* CornerDial.swift */ = {isa = PBXBuildFile; fileRef = E4A5C22146B7E92598A29205 /* CornerDial.swift */; };
+		7FF2AC9488695FC921856C38 /* DialLook.swift */ = {isa = PBXBuildFile; fileRef = 54CE86F5470694A303A97148 /* DialLook.swift */; };
+		C6ADFBB4026278A927FEE4AF /* FilmPaperDial.swift */ = {isa = PBXBuildFile; fileRef = 55B1B3950D37306A086021C4 /* FilmPaperDial.swift */; };
 		9B9CC2FC5A339A4BCC26E7D1 /* Adjustments.swift */ = {isa = PBXBuildFile; fileRef = B0CD24266E7DB1CB34C3C2FA /* Adjustments.swift */; };
 		1D5F8339D48E14242DBE010A /* AutoUpright.swift */ = {isa = PBXBuildFile; fileRef = F56B5ACED68A518C70A19BA7 /* AutoUpright.swift */; };
 		572A4EE3A49E4158F84E8784 /* CropScreen.swift */ = {isa = PBXBuildFile; fileRef = 76DACEB24A36AEDCAB891359 /* CropScreen.swift */; };
@@ -786,6 +828,7 @@
 		8C92145EAB5464E4865884F8 /* EditorLeafViews.swift */ = {isa = PBXBuildFile; fileRef = DF4CB039AA34DF7494964206 /* EditorLeafViews.swift */; };
 		2BB99BEACF72D030BF79377F /* EditorNotices.swift */ = {isa = PBXBuildFile; fileRef = F7826BD12D38BF030E5261EA /* EditorNotices.swift */; };
 		94E28008173132F945AB300E /* EditorPicture.swift */ = {isa = PBXBuildFile; fileRef = C86145181EFA97882FB2B133 /* EditorPicture.swift */; };
+		093A9072190FE3D3BA8BA20B /* EditorView+Dials.swift */ = {isa = PBXBuildFile; fileRef = 898CA5F6DC8BAE3E934B0ADF /* EditorView+Dials.swift */; };
 		E5ED3AD2EE86380B1B8391A2 /* EditPresets.swift */ = {isa = PBXBuildFile; fileRef = 5032C1BF163C84D71DEB6240 /* EditPresets.swift */; };
 		49FA8D2C28DCFF7FCC35FA5F /* FilmEffectsSheet.swift */ = {isa = PBXBuildFile; fileRef = 42D94E07585FFD5F9675F37D /* FilmEffectsSheet.swift */; };
 		7A3700E11A8B63937E7EA10B /* FilmGridSheet.swift */ = {isa = PBXBuildFile; fileRef = 1C84D4755E797861465D1EC5 /* FilmGridSheet.swift */; };
@@ -1048,14 +1091,20 @@
 				83CADA8B4FD9D2E9A25F8727 /* CameraController.swift */,
 				B2EA019C9D1A0A51A02C96E9 /* CameraPieces.swift */,
 				92636F1EF44A8BC7DADF7B23 /* CameraView+Controls.swift */,
+				02FB116356B0E76E495DF9BA /* CameraView+Dials.swift */,
 				0680FAB859BE0B525B217AB8 /* CameraView+Landscape.swift */,
 				892BD288458407CDBC78EB93 /* CameraView+Viewfinder.swift */,
 				6551994A68A64BE77729BB0F /* CameraView+Zoom.swift */,
 				AB44C8CFF36B5CF8AEE7F90F /* CameraView.swift */,
 				E8F55FDCE32983345EADFEE8 /* FilmVideoRecorder.swift */,
 				B919C1A93DA578384525C954 /* FilmViewfinder.swift */,
+				D22298FAD94ACD67D77FDF1D /* FusedZoom.swift */,
+				068572380C2CD3FCC6113342 /* LiveFilmEdge.swift */,
 				EB695577A8E31F8AB053AF83 /* VideoSettings.swift */,
 				A91DE67A4A8FB98834328B3E /* ViewfinderCalibration.swift */,
+				62084F52BEC60F28BAE8BACC /* CornerDial.swift */,
+				7FF2AC9488695FC921856C38 /* DialLook.swift */,
+				C6ADFBB4026278A927FEE4AF /* FilmPaperDial.swift */,
 				9B9CC2FC5A339A4BCC26E7D1 /* Adjustments.swift */,
 				1D5F8339D48E14242DBE010A /* AutoUpright.swift */,
 				572A4EE3A49E4158F84E8784 /* CropScreen.swift */,
@@ -1068,6 +1117,7 @@
 				8C92145EAB5464E4865884F8 /* EditorLeafViews.swift */,
 				2BB99BEACF72D030BF79377F /* EditorNotices.swift */,
 				94E28008173132F945AB300E /* EditorPicture.swift */,
+				093A9072190FE3D3BA8BA20B /* EditorView+Dials.swift */,
 				E5ED3AD2EE86380B1B8391A2 /* EditPresets.swift */,
 				49FA8D2C28DCFF7FCC35FA5F /* FilmEffectsSheet.swift */,
 				7A3700E11A8B63937E7EA10B /* FilmGridSheet.swift */,
@@ -1321,6 +1371,8 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B663863AD126A4768BAE9A7F /* Assets.xcassets */ = {isa = PBXBuildFile; fileRef = 89E16FC080E6CEAED03F1090 /* Assets.xcassets */; };
+		DF4C263CE725D93777F4E716 /* EBGaramond-Medium.ttf */ = {isa = PBXBuildFile; fileRef = 7E023F9D054BFC17C41BE012 /* EBGaramond-Medium.ttf */; };
+		47A3BEA01476686EF6C11BAD /* EBGaramond-Regular.ttf */ = {isa = PBXBuildFile; fileRef = E915861F68C57EEEAB114679 /* EBGaramond-Regular.ttf */; };
 		30D31A838BCFD72486198123 /* engine-assets.bin */ = {isa = PBXBuildFile; fileRef = 1B8D604DB29AAA97A51EA81A /* engine-assets.bin */; };
 		7B72ED408F41C71746685D8C /* InfoPlist.xcstrings */ = {isa = PBXBuildFile; fileRef = A73F3D8048EF638075F1BDB5 /* InfoPlist.xcstrings */; };
 		3A8F79DA24F3BE7A8C9EEC44 /* Localizable.xcstrings */ = {isa = PBXBuildFile; fileRef = 6D13D799C8E7F3A2036326BA /* Localizable.xcstrings */; };
@@ -1329,6 +1381,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				B663863AD126A4768BAE9A7F /* Assets.xcassets */,
+				DF4C263CE725D93777F4E716 /* EBGaramond-Medium.ttf */,
+				47A3BEA01476686EF6C11BAD /* EBGaramond-Regular.ttf */,
 				30D31A838BCFD72486198123 /* engine-assets.bin */,
 				7B72ED408F41C71746685D8C /* InfoPlist.xcstrings */,
 				3A8F79DA24F3BE7A8C9EEC44 /* Localizable.xcstrings */,
@@ -1404,7 +1458,7 @@
 				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 25;
+				CURRENT_PROJECT_VERSION = 26;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_DEBUG_DYLIB = NO;
@@ -1414,7 +1468,7 @@
 				INFOPLIST_FILE = ShareExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 2.2.5;
+				MARKETING_VERSION = 1.0.0;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_CODE_SIGN_FLAGS = "--deep";
 				PRODUCT_BUNDLE_IDENTIFIER = "$(SPEKTRA_APP_ID).share";
@@ -1439,14 +1493,15 @@
 				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 25;
+				CURRENT_PROJECT_VERSION = 26;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ShareExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 2.2.5;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
 				ONLY_ACTIVE_ARCH = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(SPEKTRA_APP_ID).share";
 				PRODUCT_NAME = ShareExtension;
@@ -1538,7 +1593,7 @@
 				CODE_SIGN_ENTITLEMENTS = SpektraLab/SpektraLab.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 25;
+				CURRENT_PROJECT_VERSION = 26;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
@@ -1565,7 +1620,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.2.5;
+				MARKETING_VERSION = 1.0.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1599,7 +1654,7 @@
 				CODE_SIGN_ENTITLEMENTS = SpektraLab/SpektraLab.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 25;
+				CURRENT_PROJECT_VERSION = 26;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
@@ -1623,8 +1678,8 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.2.5;
-				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = NO;
 				OTHER_LDFLAGS = "-framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework Accelerate";
@@ -1691,7 +1746,7 @@
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_CODE_SIGN_FLAGS = "--deep";
 				SDKROOT = iphoneos;
-				SPEKTRA_APP_ID = io.github.hlyu3.spektracam;
+				SPEKTRA_APP_ID = io.github.evan1u.spektracam;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -1709,9 +1764,10 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
 				ONLY_ACTIVE_ARCH = NO;
 				SDKROOT = iphoneos;
-				SPEKTRA_APP_ID = io.github.hlyu3.spektracam;
+				SPEKTRA_APP_ID = io.github.evan1u.spektracam;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 6.0;

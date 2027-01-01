@@ -165,7 +165,8 @@ extension ViewModel {
 
     var lensAmount: Double { recipe.lensAmount ?? 1 }
 
-    var filmBorderEnabled: Bool { recipe.filmBorderEnabled }
+    /// As the picture is developed now: a tool may have put the look's edge aside.
+    var filmBorderEnabled: Bool { recipe.filmBorderEnabled && editor.edgeAside == nil }
 
     var overscanFormat: String { recipe.overscanFormat }
 
@@ -322,11 +323,36 @@ extension ViewModel {
         }
     }
 
+    /// The photo `step` along the wall the open one came from; at its end, nothing.
+    func turnPhoto(by step: Int) {
+        guard !editor.turning, !exporting, libraryBusy == nil, let id = editingPhotoID else { return }
+        let here = Set(library.map(\.id))
+        let order = editor.wallOrder.filter { here.contains($0) }
+        guard let at = order.firstIndex(of: id), order.indices.contains(at + step) else { return }
+        editor.turning = true
+        closeEditor()
+        Task {
+            await openLibraryPhoto(order[at + step], fades: false)
+            editor.turning = false
+        }
+    }
+
+    /// The copied look on the open photo, as the wall pastes it (only the parts chosen there), undoable.
+    func pasteRecipeInEditor(_ copied: PhotoRecipe) {
+        let groups = clipboardGroups, captured = editingPhoto?.captured == true, key = FilmParam.exposureCompensation.key
+        edit { now in
+            var look = RecipeGroup.merge(copied, onto: now, groups: groups).keepingOwn(of: now)
+            if captured { look.params[key] = now.params[key] }
+            now = look
+        }
+    }
+
     /// Leave the editor and put the current look back on the wall. The recipe
     /// is saved synchronously; the thumbnail is refreshed right after, so
     /// returning never waits for a second render.
     func closeEditor() {
         guard let id = editingPhotoID else { return }
+        (editor.edgeAside, editor.edgeMoving) = (nil, false)
         // An edit made in the last 0.6 s before closing becomes its history step now (it was dropped otherwise).
         settleTask?.cancel()
         settle()

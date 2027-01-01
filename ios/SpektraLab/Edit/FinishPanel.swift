@@ -12,6 +12,7 @@ struct FinishPanel: View {
     private var tool: FinishTool { fixedTool ?? chosenTool }
     @State private var hue: HSLHue = .red
     @State private var channel: CurveChannel = .rgb
+    @Environment(\.labDeckSidebar) private var sidebar
     @State private var zone: ColorBalance.Zone = .master
     @State private var output: ChannelMixer.Channel = .red
 
@@ -59,7 +60,7 @@ struct FinishPanel: View {
                             .foregroundStyle(tool == t ? Color.labCream : Color.labDim)
                             .padding(.horizontal, 9)
                             .frame(height: 26)
-                            .background(tool == t ? Color.white.opacity(0.1) : Color.clear, in: Capsule())
+                            .background(tool == t ? Color.labTint(0.1) : Color.clear, in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(tool == t ? .isSelected : [])
@@ -151,24 +152,10 @@ struct FinishPanel: View {
 
     private var curvePanel: some View {
         HStack(spacing: 10) {
-            VStack(spacing: 4) {
-                ForEach(CurveChannel.allCases) { c in
-                    Button { channel = c } label: {
-                        Text(c.tab)
-                            .font(.system(.caption2, weight: channel == c ? .semibold : .medium))
-                            .lineLimit(1).minimumScaleFactor(0.6)
-                            .foregroundStyle(channel == c ? Color.labCream : Color.labDim)
-                            .frame(width: 44, height: 26)
-                            .background(channel == c ? Color.white.opacity(0.1) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(channel == c ? .isSelected : [])
-                }
-                Spacer(minLength: 0)
-            }
-            CurveEditor(curve: bind(\.curves[channel]), tint: channel.tint)
-                .aspectRatio(1, contentMode: .fit)
+            CurveTabs(channel: $channel, height: 34)
+            // As wide as the panel lets it be; square where the deck is a tall column.
+            let plot = CurveEditor(curve: bind(\.curves[channel]), tint: channel.tint)
+            if sidebar { plot.aspectRatio(1, contentMode: .fit) } else { plot.frame(maxWidth: 480) }
             Spacer(minLength: 0)
         }
     }
@@ -323,6 +310,32 @@ struct FinishSlider: View {
 
 // MARK: - the curve
 
+/// The curve's channels, one under the other beside the plot.
+struct CurveTabs: View {
+    @Binding var channel: CurveChannel
+    let height: CGFloat
+    /// "Brightness" whole at 12 pt, and wider as the text grows.
+    @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 76
+
+    var body: some View {
+        VStack(spacing: 4) {
+            ForEach(CurveChannel.allCases) { c in
+                Button { channel = c } label: {
+                    Text(c.tab)
+                        .font(.system(.caption, weight: channel == c ? .semibold : .medium))
+                        .lineLimit(1).fixedSize()
+                        .foregroundStyle(channel == c ? Color.labCream : Color.labDim)
+                        .frame(width: width, height: height)
+                        .background(channel == c ? Color.labTint(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(channel == c ? .isSelected : [])
+            }
+        }
+    }
+}
+
 struct CurveEditor: View {
     @Binding var curve: Curve
     let tint: Color
@@ -334,17 +347,17 @@ struct CurveEditor: View {
             let size = proxy.size
             Canvas { ctx, size in
                 let rect = CGRect(origin: .zero, size: size)
-                ctx.fill(Path(rect), with: .color(.white.opacity(0.04)))
+                ctx.fill(Path(rect), with: .color(Color.labTint(0.04)))
                 var grid = Path()
                 for i in 1..<4 {
                     let t = CGFloat(i) / 4
                     grid.move(to: CGPoint(x: t * size.width, y: 0)); grid.addLine(to: CGPoint(x: t * size.width, y: size.height))
                     grid.move(to: CGPoint(x: 0, y: t * size.height)); grid.addLine(to: CGPoint(x: size.width, y: t * size.height))
                 }
-                ctx.stroke(grid, with: .color(.white.opacity(0.08)), lineWidth: 0.5)
+                ctx.stroke(grid, with: .color(Color.labTint(0.08)), lineWidth: 0.5)
                 var diagonal = Path()
                 diagonal.move(to: CGPoint(x: 0, y: size.height)); diagonal.addLine(to: CGPoint(x: size.width, y: 0))
-                ctx.stroke(diagonal, with: .color(.white.opacity(0.12)), style: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
+                ctx.stroke(diagonal, with: .color(Color.labTint(0.12)), style: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
                 var line = Path()
                 for i in 0...96 {
                     let x = CGFloat(i) / 96
@@ -354,7 +367,7 @@ struct CurveEditor: View {
                 ctx.stroke(line, with: .color(tint), lineWidth: 1.5)
                 for p in curve.points {
                     let c = CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height)
-                    ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(.white))
+                    ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(Color.labCream))
                 }
             }
             .contentShape(Rectangle())

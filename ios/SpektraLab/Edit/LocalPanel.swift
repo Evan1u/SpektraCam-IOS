@@ -136,8 +136,8 @@ struct LocalPanel: View {
                             Text((i == 0 ? "" : q.combine.sign + " ") + q.kind.title)
                                 .font(.footnote.weight(.semibold))
                                 .padding(.horizontal, 10).frame(height: 28)
-                                .foregroundStyle(i == selected ? Color.black : Color.labCream)
-                                .background(i == selected ? Color.labCream : Color.white.opacity(0.08), in: Capsule())
+                                .foregroundStyle(i == selected ? Color.labOnCream : Color.labCream)
+                                .background(i == selected ? Color.labCream : Color.labTint(0.08), in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(i == selected ? .isSelected : [])
@@ -156,7 +156,7 @@ struct LocalPanel: View {
                 Label(String(localized: "选区"), systemImage: "plus")
                     .font(.footnote.weight(.semibold))
                     .padding(.horizontal, 10).frame(height: 28)
-                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .background(Color.labTint(0.08), in: Capsule())
             }
             .disabled(c.mask.count >= LocalAdjustment.maxParts)
         }
@@ -239,7 +239,7 @@ struct LocalPanel: View {
             Label(kind.title, systemImage: kind.symbol)
                 .font(.footnote.weight(.semibold))
                 .padding(.horizontal, 12).frame(height: 32)
-                .background(Color.white.opacity(0.08), in: Capsule())
+                .background(Color.labTint(0.08), in: Capsule())
         }
         .buttonStyle(.plain)
     }

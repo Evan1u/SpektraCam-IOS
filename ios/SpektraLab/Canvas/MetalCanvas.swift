@@ -20,8 +20,7 @@ struct MetalCanvas: UIViewRepresentable {
         view.isPaused = true
         view.enableSetNeedsDisplay = true
         view.delegate = context.coordinator
-        view.backgroundColor = .black
-        view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        Self.ground(view, dark: context.environment.colorScheme == .dark)
         // Display P3, as the preview session renders; extended for HDR's values past white.
         if let layer = view.layer as? CAMetalLayer {
             layer.colorspace = CGColorSpace(name: CGColorSpace.extendedDisplayP3)
@@ -29,6 +28,15 @@ struct MetalCanvas: UIViewRepresentable {
         }
         renderer?.redraw = { [weak view] in view?.setNeedsDisplay() }
         return view
+    }
+
+    /// Round the picture: the page's own ground, in the layer's Display P3.
+    private static func ground(_ view: MTKView, dark: Bool) {
+        let colour = UIColor(Color.labInk).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+        view.backgroundColor = colour
+        guard let p3 = CGColorSpace(name: CGColorSpace.displayP3),
+              let c = colour.cgColor.converted(to: p3, intent: .defaultIntent, options: nil)?.components, c.count >= 3 else { return }
+        view.clearColor = MTLClearColor(red: Double(c[0]), green: Double(c[1]), blue: Double(c[2]), alpha: 1)
     }
 
     /// An MTKView has no size of its own: take the whole proposal, or it collapses to nothing.
@@ -39,6 +47,7 @@ struct MetalCanvas: UIViewRepresentable {
 
     func updateUIView(_ view: MTKView, context: Context) {
         renderer?.setViewport(zoom: zoom, pan: pan)
+        Self.ground(view, dark: context.environment.colorScheme == .dark)
         view.setNeedsDisplay()
     }
 

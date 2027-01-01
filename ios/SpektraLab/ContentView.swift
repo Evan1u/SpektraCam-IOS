@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 struct EditorView: View {
     @Environment(ViewModel.self) var model
     @Environment(\.labWindowSize) var windowSize
+    @Environment(\.labTrailingInset) var trailingInset
     @State var showingExport = false
     @State var showingDiagnostics = false
     @State var stage: EditStage = .film
@@ -40,11 +41,20 @@ struct EditorView: View {
     @State var showingHistory = false
     @AppStorage(ViewModel.histogramKey) var showHistogram = false
     @State var recipeName = ""
+    // The phone's page (EditorView+Dials): the top dial that is open, the bottom dial's edit, the tool whose panel is up.
+    @State var openDial: TopDial?
+    @State var dialEdit = DialEdit.light
+    @State var openTool: String?
+    @State var showingInfo = false
+    /// The drag on the picture came in from the screen's left edge: back (`dragged`).
+    @State var edgeDrag = false
+    /// The dials' page; a wide window (an iPad, the Duo open) keeps the deck.
+    var dialled: Bool { !LabLayout.isWide(windowSize.width) }
 
     var body: some View {
         ZStack(alignment: .bottom) {
             LabBackdrop()
-            page
+            if dialled { AnyView(dialPage) } else { page }
             if !immersive, let why = failureMessage { notice(why) }
             if immersive { leaveFullScreen }
             if model.exporting { exportingCover }
@@ -53,7 +63,7 @@ struct EditorView: View {
         .libraryNote(model)
         .animation(.snappy(duration: 0.24), value: immersive)
         .statusBarHidden(immersive)
-        .preferredColorScheme(.dark)
+        .labScheme()
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)   // the editor's deck is a fixed-height tool strip
         .sheet(isPresented: $showingDiagnostics) { diagnosticsSheet }
         .sheet(isPresented: $showingHistory) {
@@ -80,6 +90,17 @@ struct EditorView: View {
 #endif
     }
 
+    var watchedPicture: some View {
+        picture
+            // Every photo opens whole: the last one's zoom is not kept (the owner, 2026-11-17).
+            .onChange(of: model.editingPhotoID) { _, _ in showWhole() }
+            .onAppear { showWhole() }
+            .onChange(of: editingMarks) { _, on in if on { withAnimation(.easeOut(duration: 0.2)) { showWhole() } } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                model.dropDetail()
+            }
+    }
+
     /// The top bar, then the picture with the deck under it — or beside it on a wide window held sideways (the Duo
     /// open, an iPad), at the phone's width.
     var page: some View {
@@ -92,25 +113,11 @@ struct EditorView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             layout {
-                picture
-                    // Every photo opens whole: the last one's zoom is not kept (the owner, 2026-11-17).
-                    .onChange(of: model.editingPhotoID) { _, _ in showWhole() }
-                    .onAppear { showWhole() }
-                    .onChange(of: editingMarks) { _, on in if on { withAnimation(.easeOut(duration: 0.2)) { showWhole() } } }
-                    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-                        model.dropDetail()
-                    }
+                watchedPicture
                 if !immersive {
                     EditorDeck(model: model,
                                context: EditContext(
-                                openCrop: {
-                                    guard !openingCrop else { return }
-                                    openingCrop = true
-                                    Task {
-                                        if let image = await model.cropSourceImage(), cropImage == nil { cropImage = CropImage(image: image) }
-                                        openingCrop = false
-                                    }
-                                },
+                                openCrop: startCrop,
                                 browseStocks: { browsingPapers = $0 }),
                                stage: $stage, chosen: $chosenTool, sidebar: wide)
                         .disabled(model.exporting)
@@ -119,6 +126,15 @@ struct EditorView: View {
                         .frame(width: wide ? LabLayout.columnWidth : nil)
                 }
             }
+        }
+    }
+
+    func startCrop() {
+        guard !openingCrop else { return }
+        openingCrop = true
+        Task {
+            if let image = await model.cropSourceImage(), cropImage == nil { cropImage = CropImage(image: image) }
+            openingCrop = false
         }
     }
 
@@ -166,7 +182,7 @@ struct EditorView: View {
                 }
                 .padding(24)
                 .frame(maxWidth: 280)
-                .labGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(Color.labInk, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             .transition(.opacity)
             .zIndex(10)
@@ -177,7 +193,7 @@ struct EditorView: View {
     func exportNote(_ notice: ViewModel.ExportNotice) -> some View {
             Label(notice.text, systemImage: notice.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(notice.ok ? Color.labCream : Color(red: 1, green: 0.6, blue: 0.5))
+                .foregroundStyle(notice.ok ? Color.labCream : Color.labAlarm)
                 .lineLimit(2)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)
@@ -228,7 +244,10 @@ struct EditorView: View {
             UndoButtons(model: model)
             .labGlassInteractive(in: Capsule())
 
-            Button { showingExport = true } label: {
+            Button {
+                if let tool = model.editor.edgeAside { model.setEdgeAside(false, for: tool) }     // the file has its edge
+                showingExport = true
+            } label: {
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(.subheadline, weight: .semibold))
                     .frame(width: 40, height: 40)

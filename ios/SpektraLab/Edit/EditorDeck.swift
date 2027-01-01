@@ -85,7 +85,7 @@ extension EditTool {
                          Label(String(localized: "裁剪、拉直和旋转…"), systemImage: "crop.rotate")
                              .font(.subheadline.weight(.semibold))
                              .frame(maxWidth: .infinity, minHeight: 44)
-                             .background(Color.white.opacity(0.08), in: Capsule())
+                             .background(Color.labTint(0.08), in: Capsule())
                      }
                      .buttonStyle(.plain)
                      .foregroundStyle(Color.labCream)
@@ -164,19 +164,19 @@ extension EditTool {
                  modified: { $0.recipe.sceneBalance != nil },
                  reset: { m in m.edit { $0.sceneBalance = nil }; m.neutralNote = nil },
                  panel: { m, _ in AnyView(ToolScroll {
-                     Button { m.neutralNote = m.neutralRefusal; if m.neutralRefusal == nil { m.pickingNeutral.toggle() } } label: {
+                     Button { m.neutralNote = m.neutralRefusal; if m.neutralRefusal == nil { m.setEdgeAside(true, for: "neutral"); m.pickingNeutral.toggle() } } label: {
                          Label(m.pickingNeutral ? String(localized: "点画面里应该是灰色或白色的地方…") : String(localized: "吸管：点一块灰色或白色"),
                                systemImage: "eyedropper")
                              .font(.subheadline.weight(.semibold))
                              .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 12)
                              .frame(maxWidth: .infinity, minHeight: 44)
-                             .background(m.pickingNeutral ? Color.labRed.opacity(0.35) : Color.white.opacity(0.08), in: Capsule())
+                             .background(m.pickingNeutral ? Color.labRed.opacity(0.35) : Color.labTint(0.08), in: Capsule())
                      }
                      .buttonStyle(.plain)
                      .foregroundStyle(Color.labCream)
                      Note(m.neutralNote ?? (m.recipe.sceneBalance.map { String(localized: "当前：") + SceneBalance.describe($0) }
                           ?? String(localized: "在胶片曝光之前校正白平衡，像冲洗前给底片加色温滤镜。点白墙、灰卡、白纸这类本该无色的地方；可以多点几次叠加。")))
-                 }) }),
+                 }.onDisappear { m.setEdgeAside(false, for: "neutral") }) }),
         EditTool(id: "decode", title: String(localized: "解码曲线"), stage: .develop,
                  modified: { !$0.sceneCurve.isIdentity },
                  reset: { $0.setSceneCurve(CurveSet()) },
@@ -451,7 +451,7 @@ struct EditorDeck: View {
             .foregroundStyle(on ? Color.labCream : Color.labDim)
             .padding(.horizontal, 11)
             .frame(height: 30)
-            .background(on ? Color.white.opacity(0.1) : Color.clear, in: Capsule())
+            .background(on ? Color.labTint(0.1) : Color.clear, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -470,7 +470,7 @@ struct EditorDeck: View {
         .padding(.horizontal, 12)
         .padding(.top, 10)
         .padding(.bottom, 4)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.labTint(0.06)).frame(height: 1) }
     }
 
     private var toolRow: some View {
@@ -519,7 +519,7 @@ struct EditorDeck: View {
         .padding(.horizontal, 6)
         .padding(.bottom, 4)
         .padding(.top, sidebar ? 6 : 0)
-        .overlay(alignment: .top) { if !sidebar { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1) } }
+        .overlay(alignment: .top) { if !sidebar { Rectangle().fill(Color.labTint(0.06)).frame(height: 1) } }
     }
 }
 

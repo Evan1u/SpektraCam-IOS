@@ -67,7 +67,7 @@ extension EditorView {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
-                        .background(Color.white.opacity(0.06),
+                        .background(Color.labTint(0.06),
                                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .padding(16)

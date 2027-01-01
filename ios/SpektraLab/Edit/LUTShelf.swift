@@ -95,7 +95,7 @@ struct LUTPanel: View {
                     Button { importing = true } label: {
                         Image(systemName: "plus").font(.title3)
                             .frame(width: 56, height: 56)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                            .background(Color.labTint(0.08), in: RoundedRectangle(cornerRadius: 8))
                     }
                     .accessibilityLabel(String(localized: "导入 LUT"))
                     tile(nil)
@@ -151,7 +151,7 @@ struct LUTPanel: View {
             }
             .padding(.horizontal, 6)
             .frame(minWidth: 56, minHeight: 56)
-            .background(chosen ? Color.labRed.opacity(0.35) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .background(chosen ? Color.labRed.opacity(0.35) : Color.labTint(0.08), in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(chosen ? Color.labRed : .clear, lineWidth: 1.5))
         }
         .buttonStyle(.plain)

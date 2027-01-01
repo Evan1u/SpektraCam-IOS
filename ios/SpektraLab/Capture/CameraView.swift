@@ -36,12 +36,17 @@ struct CameraView: View {
     /// Develop every shot with the roll's look and put the print in Photos.
     /// The viewfinder in the roll's colours (a cube baked through the engine), or plain.
     @AppStorage("SpektraLab.cameraFilmLook") var filmLook = true
+    /// Shots are developed with the film's edge round them (`ViewModel.shotRecipe`).
+    @AppStorage(ViewModel.cameraEdgeKey) var filmEdge = true
     /// The lens row's labels: "x" zoom factors as the Camera app shows them (0.5, 1×, 2, 4), or "mm" focal lengths.
     @AppStorage("SpektraLab.cameraLensLabel") var lensLabel = "x"
     @State var finder = FilmViewfinderRenderer.shared
     @State var baking = false
     @State var choosingRoll = false
     @State var choosingFormat = false
+    /// The phone's page (`dialLayout`): the top dial that is open, and the camera dial's setting.
+    @State var openDial: TopDial?
+    @State var dialMode = DialMode.shutter
     @State var savingCombo = false
     @State var renaming: SavedRecipe?
     /// A saved recipe with settings of its own whose ★ was tapped off: asked first (`favouriteButton`).
@@ -69,11 +74,14 @@ struct CameraView: View {
     @State var last: UIImage?
     @State var status = CameraController.Status()
     @State var histogram = HistogramFeed()
+    @State var byHand = ByHand()
     @State var lens: String?
     /// The back camera's focal length, 35 mm equivalent: a lens and its digital zoom (`aim`).
     @State var focal: Double = 24
     /// A glide between stops waiting to hand over to the next lens (`glide(to:)`).
     @State var glideTask: Task<Void, Never>?
+    /// The lens a glide zooms in on until the next one takes over (`lens` already names that one).
+    @State var glidingFrom: CameraController.Lens.ID?
     /// The focal length when a pinch or a drag along the lens stops began: stepless zoom.
     @State var dialFrom: Double?
     /// Counts stops a hand zoom has reached (a tick each, `handZoom`).
@@ -215,7 +223,7 @@ struct CameraView: View {
             .overlay(alignment: .bottom) {
                 // `inner` false: the folded Duo lays the stops and the panel into its floating foot itself.
                 // Sideways the shelf and the dials open in the black bars beside the box, only the stops stay on it.
-                if inner {
+                if inner && !phoneLayout {
                 VStack(spacing: 0) {
                     lensDial.padding(.bottom, 8)
                     if cardOpen {
@@ -259,35 +267,13 @@ struct CameraView: View {
         // black bars, settings left, shutter right; open and held upright (landscape frames), the phone's layout round a
         // 4:3 box; folded, the picture fills the screen and every control floats on it.
         Group {
-            if bare {
-                padLayout
-            } else if sideways {
-                sidewaysLayout
-            } else if fullScreen {
-                foldedLayout
+            if !phoneLayout {
+                // The wide windows keep their dark pages round the picture.
+                Group { if bare { padLayout } else if sideways { sidewaysLayout } else { foldedLayout } }
+                    .environment(\.colorScheme, .dark)
+                    .background(Color.black.ignoresSafeArea())
             } else {
-                // As Camera on the phone: the box sits low, just over the shutter; the room left over goes above it.
-                VStack(spacing: 0) {
-                    topBar
-                    Spacer(minLength: 4)
-                    viewfinderBox()
-                    Spacer(minLength: 20).frame(maxHeight: 20)   // measured against Camera on the 17 Pro Max
-                    // The settings card stands where the controls were (they keep the room, so the box never moves).
-                    controlRows
-                        .overlay {
-                            // The container stays, so the glass can materialize in and out of it.
-                            LabGlassGroup(spacing: 0) {
-                                if cardOpen {
-                                    adjustCard
-                                        .ignoresSafeArea(edges: .bottom)
-                                        .transition(Self.settingsTransition)
-                                }
-                            }
-                        }
-                }
-                .animation(Self.stripMotion, value: shelfOpen)
-                .animation(Self.stripMotion, value: pro)
-                .animation(Self.stripMotion, value: paramRow)
+                dialLayout
             }
         }
         // Format and size go to the camera together (one pipeline rebuild, `setMode`).
@@ -298,6 +284,7 @@ struct CameraView: View {
             camera.setMode(chosen, mp: chosenMP)
             if ready && !front { lens = nil; aim(focal) }      // RAW snaps to a lens; the others may zoom
         }
+        .onChange(of: wantsFused) { _, on in changeFusing(on) }
         // 视频模式: the lens's video format, the mic in, the picture whole in the box; and back.
         .onChange(of: videoMode ? "\(videoSettings)" : "") { _, _ in
             camera.setVideo(videoMode ? videoSettings : nil)
@@ -321,8 +308,7 @@ struct CameraView: View {
         }
         .onGeometryChange(for: Bool.self) { $0.size.width < 420 } action: { narrow = $0 }   // 17 Pro 402, 14 Pro 393, SE 375; Pro Max 440
         .frame(maxWidth: LabLayout.isWide(windowSize.width) ? .infinity : nil)
-        .background(Color.black.ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .background(Color.labInk.ignoresSafeArea())
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)   // a camera's controls sit in fixed rows around the viewfinder
         // Not while waiting off screen; not on the folded Duo either: its status bar has a strip of its own, the clock
         // over the settings column (a tap up there is the system's: Control Center).
@@ -339,6 +325,7 @@ struct CameraView: View {
             front = false
             frontLandscape = false
             paramRow = false
+            openDial = nil
             shelfOpen = false      // each visit starts on the bare picture, as Camera (the shelf now lies over it)
             pro = false
             camera.setFrontLandscape(false)
@@ -354,6 +341,7 @@ struct CameraView: View {
             }
             camera.preferredMP = chosenMP
             camera.setFormat(chosen)
+            camera.setFused(wantsFused)
             let feed = histogram
             camera.onHistogram = { bins in Task { @MainActor in feed.bins = bins } }
             let finder = finder
@@ -362,8 +350,14 @@ struct CameraView: View {
             let recorder = Self.recorder
             camera.onVideoSample = { recorder.append(video: $0) }
             camera.onAudioSample = { recorder.append(audio: $0) }
+#if DEBUG
+            if DebugHooks.dial == "film" { openDial = .film } else if DebugHooks.dial == "camera" { openDial = .camera }
+#endif
             problem = await camera.start()
             guard !Task.isCancelled else { return }      // left again meanwhile: the level would run on off screen
+#if DEBUG
+            if problem != nil, let sample = DebugHooks.sampleCamera { status = sample; return }
+#endif
             ready = problem == nil
             camera.recentre()
             aeLocked = false
@@ -375,10 +369,10 @@ struct CameraView: View {
             focal = Double(camera.lenses.first { $0.id == lens }?.millimetres ?? 24)
             level.start()
             while !Task.isCancelled {
-                let next = await camera.status()
+                let next = byHand.keeping(status, in: await camera.status())
                 if next != status { status = next }
-                finder.setMeter(method: model.rollRecipe(roll, paper: rollPaper)?.exposureMethod ?? "balanced",
-                                bias: next.manual ? 0 : next.bias)
+                if !byHand.turning { finder.setMeter(method: model.rollRecipe(roll, paper: rollPaper)?.exposureMethod ?? "balanced",
+                                bias: next.manual ? 0 : next.bias) }
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
         }
@@ -420,8 +414,12 @@ struct CameraView: View {
             let cube = await model.viewfinderLUT(roll: roll, paper: rollPaper)
             guard !Task.isCancelled else { return }      // another roll since: a slow old one must not cover the new one's look
             finder.setCube(cube, size: ViewModel.viewfinderLUTSize)
+            byHand.passed = ""
             baking = false
         }
+        // Put away in the middle of a turn: the loaded film's look again.
+        .onChange(of: openDial) { _, _ in passing(roll, rollPaper); byHand.passed = "" }
+        .task(id: openDial == .film ? "\(roll)|\(rollPaper ?? "")" : "") { await preloadLooks() }
         .sensoryFeedback(.impact(weight: .medium), trigger: shot) { _, _ in haptics }
         .libraryNote(model)
     }
@@ -477,8 +475,19 @@ struct CameraView: View {
     }
 
     var moreMenu: some View {
-        Menu {
+        Menu { moreMenuItems } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(.body, weight: .semibold))
+                .rotationEffect(.degrees(turn))
+                .frame(width: 44, height: 44)
+                .labGlassInteractive(in: Circle())
+        }
+        .accessibilityLabel(String(localized: "相机设置"))
+    }
+
+    @ViewBuilder var moreMenuItems: some View {
             Toggle(String(localized: "同时存入“照片”"), isOn: $toPhotos)
+            if !noFilm { Toggle(String(localized: "片边"), isOn: $filmEdge) }
             Divider()
             Picker(String(localized: "镜头显示"), selection: $lensLabel) {
                 Text(String(localized: "倍率（0.5 · 1 · 2 · 4）")).tag("x")
@@ -488,14 +497,6 @@ struct CameraView: View {
             Toggle(String(localized: "水平仪"), isOn: $showLevel)
             Divider()
             Button { showingSettings = true } label: { Label(String(localized: "设置…"), systemImage: "gearshape") }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(.body, weight: .semibold))
-                .rotationEffect(.degrees(turn))
-                .frame(width: 44, height: 44)
-                .labGlassInteractive(in: Circle())
-        }
-        .accessibilityLabel(String(localized: "相机设置"))
     }
 
     func roundButton(_ symbol: String, _ label: String, _ run: @escaping () -> Void) -> some View {
@@ -513,6 +514,10 @@ struct CameraView: View {
     /// 拍摄格式: this lens's formats at their sizes, beside the shutter.
     // A sheet, not a system menu: a menu showed the titles only, and these choices need their explanation.
     var formatMenu: some View {
+        withFormatPanels(formatButton)
+    }
+
+    private var formatButton: some View {
         Button { if videoMode { choosingVideo = true } else { choosingFormat = true } } label: {
             HStack(spacing: 3) {
                 if videoMode {
@@ -534,6 +539,11 @@ struct CameraView: View {
         .accessibilityLabel(videoMode ? String(localized: "视频格式 \(videoSettings.label)，点按更改")
                                       : String(localized: "拍摄格式 \(chosen.title)，\(status.megapixels) MP，点按更改"))
         .disabled(recordingSince != nil)
+    }
+
+    /// What the format's button opens, over whatever page asks for it.
+    func withFormatPanels(_ content: some View) -> some View {
+        content
         .anchoredPanel(isPresented: $choosingVideo, anchored: LabLayout.isWide(windowSize.width),
                        arrowEdge: LabLayout.isWide(windowSize.width) ? .leading : .top) {
             VideoSheet(size: $videoSize, fps: $videoFPS, stabilization: $videoStabilization, codec: $videoCodec,
@@ -561,4 +571,34 @@ extension CameraView {
     /// The panel slides up from the bottom edge as one piece, glass and all, and back down (the owner, 2026-12-13: the
     /// glass materializing in place read as a jump, "像瞬移").
     static var settingsTransition: AnyTransition { .move(edge: .bottom) }
+}
+
+/// When a setting was last turned by hand. The camera reports what it has, a moment behind a finger: written over the value
+/// just picked, it made the dial's numbers jump back and forth.
+@MainActor
+final class ByHand {
+    private var at = Date.distantPast
+    func touch() { at = Date() }
+    var turning: Bool { Date().timeIntervalSince(at) < 0.6 }
+    /// The film and paper last passed on the open dial (`CameraView.passing`).
+    var passed = ""
+
+    /// The camera's state, with the settings as the page has them while a finger is still turning one.
+    func keeping(_ page: CameraController.Status, in camera: CameraController.Status) -> CameraController.Status {
+        guard turning else { return camera }
+        var s = camera
+        (s.shutter, s.iso, s.bias, s.manual) = (page.shutter, page.iso, page.bias, page.manual)
+        (s.temperature, s.wbLocked) = (page.temperature, page.wbLocked)
+        return s
+    }
+}
+
+extension CameraView {
+    /// The exposure, by hand: the camera, the page and the film view's own exposure together.
+    func turnBias(_ ev: Float) {
+        byHand.touch()
+        status.bias = ev
+        camera.setBias(ev)
+        finder.setBias(status.manual ? 0 : ev)
+    }
 }

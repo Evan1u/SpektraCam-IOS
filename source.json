@@ -1,71 +1,37 @@
 {
-  "name": "Spektra Cam",
-  "identifier": "io.github.hlyu3.spektracam.source",
-  "subtitle": "胶片相机 · Film camera for iPhone",
-  "description": "Spektra Cam 的软件源：添加后在 SideStore / AltStore 里直接安装和更新。\nThe Spektra Cam source: add it to SideStore / AltStore to install and update in place.",
-  "iconURL": "https://raw.githubusercontent.com/HLyu3/SpektraCam/main/docs/icon.png",
-  "website": "https://github.com/HLyu3/SpektraCam",
-  "tintColor": "#EF9A30",
+  "name": "Spektra Cam, dial edition",
+  "identifier": "io.github.evan1u.spektracam.source",
+  "subtitle": "拨盘胶片相机 · Film camera with dials",
+  "description": "An unofficial, modified version of HLyu3's Spektra Cam. Add this source to SideStore or AltStore to install and update it.",
+  "iconURL": "https://raw.githubusercontent.com/Evan1u/SpektraCam-IOS/main/docs/icon.png",
+  "website": "https://github.com/Evan1u/SpektraCam-IOS",
+  "tintColor": "#D97757",
   "featuredApps": [
-    "io.github.hlyu3.spektracam"
+    "io.github.evan1u.spektracam"
   ],
   "apps": [
     {
       "name": "Spektra Cam",
-      "bundleIdentifier": "io.github.hlyu3.spektracam",
-      "developerName": "HLyu3",
-      "subtitle": "胶片相机 · Physically based film camera",
-      "localizedDescription": "SpektraLab（Mac 上的胶片冲洗软件）的非官方 iPhone 版。每张照片都用同一个胶片物理引擎从头冲洗——胶片曝光、染料层、颗粒、光晕、放大机与相纸一路算下来，不是套 LUT，和 Mac 版用同一套胶片计算。\n\n• 相机：ProRAW / 单帧 RAW / HEIF，取景器实时显示胶片的颜色和曝光；每个焦段可放大到自己的 5 倍；手动快门、ISO、曝光补偿、色温，音量键和相机控制键当快门\n• 29 款胶片，7 种相纸和 2 种电影拷贝片：彩色负片、反转片、电影负片、黑白负片，黑白相纸 00–5 号；一页对比同一张照片在所有胶片上的样子\n• 片边（每款胶片真实的边字）、日期后背、电影画幅、漏光、柔光镜、镜头风格\n• 编辑：裁剪与自动扶正、修复（自动查找灰尘和划痕）、白平衡吸管、曲线、HSL、色轮、局部调整（渐变、径向、画笔、亮度范围、主体、人物、天空）、LUT、HDR、水印，每张照片都有编辑历史\n• 图库：直接冲洗系统相册里的照片，不复制、不改动原图；像系统相册一样双指缩放，1–5 星、筛选、挑片；配方库、批量套用和批量导出；半格双拼、多重曝光；自动备份\n• 观片台：按底片真实尺寸摆在灯箱上，EDR 背光、放大镜、幻灯\n• 导出：JPEG / HEIF / TIFF / PNG，4800 万像素全尺寸，开着片边也一样；导出前显示预计大小\n• 照片不上传，联网只用来检查更新（可关闭）\n\n支持设备：iOS 18 或更高版本的 iPhone（XS / XR 及以后、SE 第 2 代及以后）、iPad（iPadOS 18 及以后）和折叠屏 iPhone。ProRAW 需要 iPhone 12 Pro 及以后的 Pro 机型，其他机型自动换成单帧 RAW 或 HEIF。界面支持简体中文和英文。\n\nAn unofficial iPhone port of SpektraLab, the Mac film-developing app. Every photo is developed from scratch by the same physical film engine — exposure, dye layers, grain, halation, enlarger and paper — not a LUT, the same film computation as the Mac app.\n\n• Camera: ProRAW / single-frame RAW / HEIF, with the film's colour and exposure live in the viewfinder; every focal length zooms to 5× itself; manual shutter, ISO, exposure and white balance; volume buttons and Camera Control as shutter\n• 29 films, 7 papers and 2 cine print films: colour negative, slide, cine and black-and-white, with grade 00–5 B&W paper; one page compares the same photo on every film\n• Film edge (each film's real edge print), date back, cine gauges, light leaks, diffusion filters, lens character\n• Editor: crop and automatic perspective, repair (finds dust and scratches by itself), white-balance eyedropper, curves, HSL, colour wheels, local adjustments (linear, radial, brush, luminance range, subject, people, sky), LUTs, HDR, watermarks, and an edit history for every photo\n• Library: develops photos straight from your Photos library without copying or changing them; pinch to zoom as in Photos, 1–5 stars, filters, culling; recipes, batch paste and export; half-frame pairs, double exposures; auto backup\n• Light table: photos at their negative's real size, with an EDR backlight, a loupe and a slideshow\n• Export: JPEG / HEIF / TIFF / PNG, 48 MP at full size, with the film edge too; a size estimate before you export\n• Nothing is uploaded; the only network use is an update check you can turn off\n\nDevices: iPhone on iOS 18 or later (XS / XR and later, SE 2nd generation and later), iPad on iPadOS 18 or later, and foldable iPhones. ProRAW needs an iPhone 12 Pro or later Pro model; other devices switch to single-frame RAW or HEIF. Chinese and English.",
-      "iconURL": "https://raw.githubusercontent.com/HLyu3/SpektraCam/main/docs/icon.png",
-      "tintColor": "#EF9A30",
+      "bundleIdentifier": "io.github.evan1u.spektracam",
+      "developerName": "Evan1u, based on HLyu3's Spektra Cam",
+      "subtitle": "拨盘胶片相机 · Film camera with dials",
+      "localizedDescription": "用拨盘操作的胶片相机：选胶片、选相纸，按快门前就能看到颜色。照片不会上传。HLyu3 的 Spektra Cam 的非官方修改版。\nA film camera you work with dials: pick a film and a paper, and see the color before you press the shutter. Nothing is uploaded. An unofficial, modified version of HLyu3's Spektra Cam. GPL-3.0-or-later.",
+      "iconURL": "https://raw.githubusercontent.com/Evan1u/SpektraCam-IOS/main/docs/icon.png",
+      "tintColor": "#D97757",
       "category": "photo-video",
       "screenshots": [
-        "https://raw.githubusercontent.com/HLyu3/SpektraCam/main/docs/screenshots/library.png",
-        "https://raw.githubusercontent.com/HLyu3/SpektraCam/main/docs/screenshots/viewer.png",
-        "https://raw.githubusercontent.com/HLyu3/SpektraCam/main/docs/screenshots/camera.png",
-        "https://raw.githubusercontent.com/HLyu3/SpektraCam/main/docs/screenshots/editor.png",
-        "https://raw.githubusercontent.com/HLyu3/SpektraCam/main/docs/screenshots/films.png",
-        "https://raw.githubusercontent.com/HLyu3/SpektraCam/main/docs/screenshots/edge.png",
-        "https://raw.githubusercontent.com/HLyu3/SpektraCam/main/docs/screenshots/finish.png",
-        "https://raw.githubusercontent.com/HLyu3/SpektraCam/main/docs/screenshots/lighttable.png",
-        "https://raw.githubusercontent.com/HLyu3/SpektraCam/main/docs/screenshots/export.png"
+        "https://raw.githubusercontent.com/Evan1u/SpektraCam-IOS/main/docs/screenshots/filming.png",
+        "https://raw.githubusercontent.com/Evan1u/SpektraCam-IOS/main/docs/screenshots/editing.png"
       ],
       "versions": [
         {
-          "version": "2.2.5",
-          "buildVersion": "25",
-          "date": "2026-12-28",
-          "size": 27768792,
+          "version": "1.0.0",
+          "buildVersion": "26",
+          "date": "2027-01-01",
+          "size": 24239115,
           "minOSVersion": "18.0",
-          "downloadURL": "https://github.com/HLyu3/SpektraCam/releases/download/v2.2.5/SpektraCam-2.2.5-unsigned.ipa",
-          "localizedDescription": "换上上游正式版 2.5.0 的胶片引擎；底片页缩放重做，像系统相册一样跟手；开着片边也能全尺寸导出，预计大小更准；放大照片时按完整清晰度冲洗；新增 1–5 星、自动查找灰尘和划痕、仿制、日期样式；编辑时几乎不再往存储里写数据，还修了很多问题。\nThe film engine of upstream's 2.5.0; library zooming rebuilt to follow the fingers as in Photos; full-size exports with the film edge on and a closer size estimate; full detail where a photo is zoomed; new 1–5 stars, automatic dust and scratch search, clone and date styles; editing writes next to nothing to storage, and many fixes."
-        },
-        {
-          "version": "2.2.4",
-          "buildVersion": "24",
-          "date": "2026-12-21",
-          "size": 26889066,
-          "minOSVersion": "18.0",
-          "downloadURL": "https://github.com/HLyu3/SpektraCam/releases/download/v2.2.4/SpektraCam-2.2.4-unsigned.ipa",
-          "localizedDescription": "换上上游最新开发版引擎（2.5.0 开发线），新增颗粒柔化、LUT、后期预设、修复（点掉灰尘）、天空选区、作用在底片上的局部调整和水印、打印分辨率；默认相纸和颗粒强度改成和 Mac 版一样；设置 › 通用里新增默认关闭的「实验性功能」：录像模式和 92 款新胶片。\nUpstream's newest development engine (the 2.5.0 line), with grain softness, LUTs, finish presets, repair (tap away dust), a sky mask, local adjustments and watermarks on the negative, and a print resolution; default papers and grain strength as the Mac app's; a new Experimental features switch in Settings › General (off by default): video mode and 92 more films."
-        },
-        {
-          "version": "2.2.3",
-          "buildVersion": "22",
-          "date": "2026-12-11",
-          "size": 23244915,
-          "minOSVersion": "18.0",
-          "downloadURL": "https://github.com/HLyu3/SpektraCam/releases/download/v2.2.3/SpektraCam-2.2.3-unsigned.ipa",
-          "localizedDescription": "全面检查后的修复：底片按导出日期清理、编辑中被系统关掉不丢改动、图库文件读不出来时不被覆盖、相机被打断时按快门不再闪退、备份会补回缺的文件，还有编号重复、重复导入等小问题；拍摄页按系统相机重做：每个焦段可放大到 5 倍不换镜头、变焦轮盘、调节和胶卷架从底部升起。\nFixes from a full review: negatives cleared by export date, edits kept when iOS ends the app, unreadable library files never overwritten, no crash when shooting with an interrupted camera, backups refill missing files, plus repeated numbers, double imports and other small fixes; the camera redone like the system Camera: each focal stop zooms to 5× without changing lenses, a zoom dial, Adjust and the roll shelf rise from the bottom."
-        },
-        {
-          "version": "2.2.2",
-          "buildVersion": "21",
-          "date": "2026-12-10",
-          "size": 23069713,
-          "minOSVersion": "18.0",
-          "downloadURL": "https://github.com/HLyu3/SpektraCam/releases/download/v2.2.2/SpektraCam-2.2.2-unsigned.ipa",
-          "localizedDescription": "局部调整加入画笔（画 / 擦、大小、软硬、流量）和亮度范围，选区可以相加、相减、取交集；导出预估大小更准，大小按“照片”的算法显示；引擎更新到 SpektraLab 2.4.3（Portra 400 印在 Endura 上暗部不再发灰）；全部代码重写。\nLocal adjustments gain a brush (paint / erase, size, hardness, flow) and a luminance range, and selections combine by add, subtract and intersect; closer export size estimates, sizes shown as Photos counts them; engine updated to SpektraLab 2.4.3 (Portra 400 on Endura keeps its shadows); all code rewritten."
+          "downloadURL": "https://github.com/Evan1u/SpektraCam-IOS/releases/download/v1.0.0/SpektraCam-1.0.0-unsigned.ipa",
+          "localizedDescription": "拨盘版的第一个版本。\nThe first version of the dial edition."
         }
       ],
       "appPermissions": {

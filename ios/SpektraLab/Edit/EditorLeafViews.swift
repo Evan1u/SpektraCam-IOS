@@ -26,7 +26,7 @@ struct DetailNote: View {
             Label { Text(String(localized: "正在显影细节…")) } icon: { ProgressView().controlSize(.mini).tint(Color.labCream) }
                 .font(.system(.caption2, weight: .medium)).foregroundStyle(Color.labCream.opacity(0.8))
                 .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(Color.black.opacity(0.35), in: Capsule())
+                .background(Color.labInk.opacity(0.72), in: Capsule())
                 .transition(.opacity)
         }
     }

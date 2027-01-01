@@ -28,9 +28,9 @@ LIBRAW = Path(os.environ.get("SPEKTRALAB_LIBRAW_SOURCE", REPO / "build/deps/LibR
 
 APP = "SpektraLab"
 IOS_MIN = "18.0"
-VERSION, BUILD = "2.2.5", "25"
+VERSION, BUILD = "1.0.0", "26"
 
-BUNDLE_ID = os.environ.get("SPEKTRAFILM_BUNDLE_ID") or "io.github.hlyu3.spektracam"
+BUNDLE_ID = os.environ.get("SPEKTRAFILM_BUNDLE_ID") or "io.github.evan1u.spektracam"
 TEAM_ID = os.environ.get("SPEKTRAFILM_TEAM_ID", "")
 SIGNING_STYLE = os.environ.get("SPEKTRAFILM_SIGNING_STYLE", "Manual")
 SIGN_IDENTITY = os.environ.get("SPEKTRAFILM_SIGN_IDENTITY", "-")
@@ -46,7 +46,7 @@ FILE_TYPES = {".swift": "sourcecode.swift", ".metal": "sourcecode.metal", ".m": 
               ".mm": "sourcecode.cpp.objcpp", ".cpp": "sourcecode.cpp.cpp", ".h": "sourcecode.c.h",
               ".hpp": "sourcecode.cpp.h", ".plist": "text.plist.xml", ".entitlements": "text.plist.entitlements",
               ".xcassets": "folder.assetcatalog", ".xcstrings": "text.json.xcstrings", ".bin": "file",
-              ".md": "net.daringfireball.markdown", ".py": "text.script.python", ".sh": "text.script.sh"}
+              ".ttf": "file", ".txt": "text", ".md": "net.daringfireball.markdown", ".py": "text.script.python", ".sh": "text.script.sh"}
 SOURCE = {".swift", ".metal", ".cpp", ".m", ".mm"}
 
 
@@ -151,7 +151,8 @@ DEBUG = {"SWIFT_OPTIMIZATION_LEVEL": "-O",              # the build on the owner
          "GCC_OPTIMIZATION_LEVEL": "2",                 # the engine's C++ at -O0 is far too slow even to debug
          "ONLY_ACTIVE_ARCH": "YES", "CODE_SIGNING_ALLOWED": "YES", "OTHER_CODE_SIGN_FLAGS": "--deep"}
 RELEASE = {"SWIFT_OPTIMIZATION_LEVEL": "-O", "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym",
-           "SWIFT_COMPILATION_MODE": "wholemodule", "ONLY_ACTIVE_ARCH": "NO"}
+           "SWIFT_COMPILATION_MODE": "wholemodule", "ONLY_ACTIVE_ARCH": "NO",
+           "MTL_ENABLE_DEBUG_INFO": "NO"}               # its source info carries the build Mac's folder names
 
 SHARED_SETTINGS = {
     "SWIFT_VERSION": "6.0", "SWIFT_STRICT_CONCURRENCY": "complete",
@@ -263,7 +264,7 @@ def build():
     # The archive as one file at the bundle root (a root Resources/ folder makes iOS read the app as a Mac bundle);
     # .png for the CFBundleIconFiles icons.
     resources = p.phase("PBXResourcesBuildPhase", "app-resources", app_files,
-                        lambda f: f.suffix in (".xcassets", ".png", ".xcstrings") or f.name == "engine-assets.bin")
+                        lambda f: f.suffix in (".xcassets", ".png", ".xcstrings", ".ttf") or f.name == "engine-assets.bin")
     frameworks = p.phase("PBXFrameworksBuildPhase", "app-frameworks", [], is_source)
     check = p.script("phase:app:check-resources", "Check engine resources",
                      '"$SRCROOT/Tools/check-engine-resources.sh"\n')

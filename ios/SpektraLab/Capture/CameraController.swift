@@ -100,6 +100,200 @@ final class CameraController: NSObject, @unchecked Sendable {
     private(set) var lenses: [Lens] = []
     private(set) var frontLens: Lens?
 
+    // MARK: the back cameras as one
+
+    /// Apple's virtual camera over the back lenses, and the zoom factor at which each lens takes over. Zooming it crosses
+    /// from lens to lens with no stall, where separate lenses rebuild the session. It takes no shutter, ISO or white balance by
+    /// hand, no Bayer RAW and nothing above 12 MP: for those the single lens goes in (`setFused`).
+    private struct Fused {
+        let device: AVCaptureDevice
+        let steps: [(lens: Lens, factor: Double)]
+
+        init?(lenses: [Lens]) {
+            guard lenses.count > 1 else { return nil }
+            let types: [AVCaptureDevice.DeviceType] = [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera]
+            let found = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .back).devices
+            guard let d = found.first(where: { Set($0.constituentDevices.map(\.uniqueID)) == Set(lenses.map(\.device.uniqueID)) }) else { return nil }
+            let factors = [1] + d.virtualDeviceSwitchOverVideoZoomFactors.map(\.doubleValue)
+            guard factors.count == lenses.count else { return nil }
+            device = d
+            steps = zip(lenses, factors).map { ($0, $1) }
+        }
+
+        func factor(of device: AVCaptureDevice) -> Double? { steps.first { $0.lens.device == device }?.factor }
+
+        /// The zoom factor for a focal length, exact at each lens's own.
+        func zoom(_ mm: Double) -> Double {
+            FusedZoom.factor(mm, steps: steps.map { (Double($0.lens.millimetres), $0.factor) })
+        }
+    }
+
+    private var fused: Fused?
+    /// The page's choice: nothing set that needs a single lens.
+    private var fusedWanted = false
+    /// Formats the virtual camera turned out not to shoot on this phone. Read by the page too.
+    private let flags = NSLock()
+    private var fusedFails: Set<Format> = [], hasFused = false
+
+    /// Whether zooming crosses the lenses without a cut in this format.
+    func fuses(_ f: Format) -> Bool { f != .raw && flags.withLock { hasFused && !fusedFails.contains(f) } }
+
+    /// The lens asked for and its digital zoom; the camera that is in may be the virtual one standing for it.
+    private var asked: (device: AVCaptureDevice, zoom: Double)?
+    /// Another camera has to go in, and waits for a shot to land.
+    private var waiting = false
+
+    /// What a single lens offers, kept from when it was last in: the virtual camera lists less.
+    private struct LensFacts { var bayer: Bool; var sizes: [Int] }
+    private var facts: [String: LensFacts] = [:]
+    private var videoRates: [String: (uhd: [Int], hd: [Int])] = [:]
+
+    private func findLenses() -> Lens? {
+        lenses = Self.lenses(position: .back)
+        frontLens = Self.lenses(position: .front).first
+        fused = Fused(lenses: lenses)
+        flags.withLock { hasFused = fused != nil }
+        if let fused {
+            NSLog("SpektraLab capture: %@ over %@", fused.device.localizedName,
+                  fused.steps.map { "\($0.lens.millimetres) mm at \($0.factor)x" }.joined(separator: ", "))
+        }
+        return lenses.first { $0.device.deviceType == .builtInWideAngleCamera } ?? lenses.first
+    }
+
+    /// All back lenses as one camera, or the lens in use alone. `ready` as in `use`.
+    /// `lens`: the one that goes in, or that the virtual camera stands for.
+    func setFused(_ on: Bool, lens: (device: AVCaptureDevice, zoom: Double)? = nil, ready: (@MainActor @Sendable () -> Void)? = nil) {
+        endBatch()
+        queue.async {
+            self.fusedWanted = on
+            if let lens { self.asked = lens }
+            self.place(ready)
+        }
+    }
+
+    private var isFused: Bool { fused != nil && input?.device == fused?.device }
+
+    /// The camera `asked` belongs on.
+    private func wantedDevice() -> AVCaptureDevice? {
+        guard let asked else { return nil }
+        guard let fused, fusedWanted, videoSettings == nil, fuses(format), fused.factor(of: asked.device) != nil else { return asked.device }
+        return fused.device
+    }
+
+    /// Put in the camera that `asked` belongs on, at its zoom. `ready` runs on the main queue once its frames arrive
+    /// (at once when the camera stays, or has to wait for a shot to land).
+    private func place(_ ready: (@MainActor @Sendable () -> Void)? = nil) {
+        func now() { if let ready { DispatchQueue.main.async { ready() } } }
+        guard let want = wantedDevice(), let old = input?.device else { now(); return }
+        guard old != want else { waiting = false; applyZoom(); now(); return }
+        // Swapping the camera under a shot still being read out fails that shot: wait for it.
+        guard inFlight.isEmpty else { waiting = true; now(); return }
+        waiting = false
+        let t0 = CACurrentMediaTime()
+        session.beginConfiguration()          // the new camera and its zoom in one: no frame at 1× between
+        let problem = configure(want)
+        applyZoom()
+        session.commitConfiguration()
+        settled()
+        if want == fused?.device, problem != nil || (format == .proRAW && !output.isAppleProRAWSupported) || !hasTwelve(want) {
+            NSLog("SpektraLab capture: no %@ on the virtual camera here", format.rawValue)
+            flags.withLock { _ = fusedFails.insert(format) }
+            guard problem != nil, let single = asked?.device else { place(ready); return }
+            _ = configure(single)             // nothing is in
+            settled()
+            levelFront()
+            applyZoom()
+            afterFrames(3, ready)
+            return
+        }
+        if let now = input?.device, now != old {
+            if old.position == now.position { carryManual(from: old, to: now) }
+            // A focus point or an AE/AF lock was the old camera's (the page kept saying 锁定 while the new one ran free).
+            aeafLocked = false
+            backToAuto(keepingBias: true)
+        }
+        levelFront()
+        applyZoom()                           // a new format starts at 1× once committed
+        NSLog("SpektraLab capture: to %@ in %.0f ms", want.localizedName, (CACurrentMediaTime() - t0) * 1000)
+        afterFrames(3, ready)
+    }
+
+    /// After a commit: the preset's format is in only then, and the sizes read inside the configuration may be the old one's.
+    private func settled() {
+        guard let d = input?.device else { return }
+        if videoSettings == nil { applySize() }
+        if !d.isVirtualDevice, videoSettings == nil { facts[d.uniqueID] = LensFacts(bayer: bayerSupported, sizes: Self.sizes(d)) }
+    }
+
+    private func hasTwelve(_ d: AVCaptureDevice) -> Bool {
+        d.activeFormat.supportedMaxPhotoDimensions.contains { Self.megapixels($0) == 12 }
+    }
+
+    /// Runs `ready` on the main queue once this many more frames have come (or after 0.8 s: a stopped session sends none).
+    private final class Arrival: @unchecked Sendable {
+        var left: Int
+        let ready: @MainActor @Sendable () -> Void
+        let since = CACurrentMediaTime()
+        init(_ n: Int, _ r: @escaping @MainActor @Sendable () -> Void) { left = n; ready = r }
+    }
+    private var arrivals: [Arrival] = []      // under `flags`
+
+    private func afterFrames(_ n: Int, _ ready: (@MainActor @Sendable () -> Void)?) {
+        guard let ready else { return }
+        let a = Arrival(n, ready)
+        flags.withLock { arrivals.append(a) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.arrive { $0 === a } }
+    }
+
+    private func arrive(_ which: (Arrival) -> Bool) {
+        let done = flags.withLock { () -> [Arrival] in
+            let d = arrivals.filter(which)
+            arrivals.removeAll { a in d.contains { $0 === a } }
+            return d
+        }
+        for a in done {
+            NSLog("SpektraLab capture: new frames after %.0f ms", (CACurrentMediaTime() - a.since) * 1000)
+            let ready = a.ready
+            DispatchQueue.main.async { ready() }
+        }
+    }
+
+    private func countArrivals() {
+        let any = flags.withLock { () -> Bool in
+            for a in arrivals { a.left -= 1 }
+            return arrivals.contains { $0.left <= 0 }
+        }
+        if any { arrive { $0.left <= 0 } }
+    }
+
+    // MARK: a dial under a finger
+
+    /// Commands waiting for the camera queue, the newest of each kind only: a finger sends more than the camera can take,
+    /// and every stale one in between was a step behind the dial.
+    private final class Batch: @unchecked Sendable { var items: [(kind: String, run: () -> Void)] = [] }
+    private var batch: Batch?                 // under `flags`
+
+    private func latest(_ kind: String, replacing: [String] = [], _ run: @escaping () -> Void) {
+        let fresh: Batch? = flags.withLock {
+            let b = batch ?? Batch(), new = batch == nil
+            b.items.removeAll { $0.kind == kind || replacing.contains($0.kind) }
+            b.items.append((kind, run))
+            batch = b
+            return new ? b : nil
+        }
+        guard let fresh else { return }
+        queue.async {
+            let items = self.flags.withLock { () -> [(kind: String, run: () -> Void)] in
+                if self.batch === fresh { self.batch = nil }
+                return fresh.items
+            }
+            for i in items { i.run() }
+        }
+    }
+
+    /// Something that has to keep its turn goes to the queue next: later commands must not slip in ahead of it.
+    private func endBatch() { flags.withLock { batch = nil } }
+
     /// The lenses, named as Apple names them (13, 24, 100 mm on an iPhone 17 Pro). The field of
     /// view alone lands a few mm off (96 or 104 for the 100), so each is snapped to Apple's figure.
     static func lenses(position: AVCaptureDevice.Position) -> [Lens] {
@@ -146,11 +340,13 @@ final class CameraController: NSObject, @unchecked Sendable {
             self.format = f
             guard self.input == nil else { return }
             let t0 = CACurrentMediaTime()
-            self.lenses = Self.lenses(position: .back)
-            self.frontLens = Self.lenses(position: .front).first
-            guard let main = self.lenses.first(where: { $0.device.deviceType == .builtInWideAngleCamera }) ?? self.lenses.first
-            else { return }
+            guard let main = self.findLenses() else { return }
+            self.fusedWanted = mp == 12
+            self.asked = (main.device, 1)
+            // The single lens first, which says what the page can offer (`facts`); then the one that will run.
             _ = self.configure(main.device)
+            self.settled()
+            self.place()
             NSLog("SpektraLab capture: prepared in %.0f ms", (CACurrentMediaTime() - t0) * 1000)
         }
     }
@@ -167,13 +363,13 @@ final class CameraController: NSObject, @unchecked Sendable {
         return await withCheckedContinuation { done in
             queue.async {
                 if self.input == nil {
-                    self.lenses = Self.lenses(position: .back)
-                    self.frontLens = Self.lenses(position: .front).first
-                    guard let main = self.lenses.first(where: { $0.device.deviceType == .builtInWideAngleCamera })
-                            ?? self.lenses.first else {
+                    guard let main = self.findLenses() else {
                         done.resume(returning: String(localized: "找不到后置相机")); return
                     }
+                    self.asked = (main.device, 1)
                     if let problem = self.configure(main.device) { done.resume(returning: problem); return }
+                    self.settled()
+                    self.place()
                 }
                 self.levelFront()
                 let t0 = CACurrentMediaTime()
@@ -217,31 +413,14 @@ final class CameraController: NSObject, @unchecked Sendable {
     private let audioQueue = DispatchQueue(label: "SpektraLab.camera.audio")
 
     /// `zoom` is the lens's digital zoom (1 = its own field of view), set once the lens is in.
-    /// `ready` runs on the main queue once the lens is in (or at once when it has to wait for a shot to land).
+    /// `ready` runs on the main queue once the lens's pictures arrive (at once when no camera changes, or when it has to
+    /// wait for a shot to land).
     func use(_ device: AVCaptureDevice, zoom: Double = 1, ready: (@MainActor @Sendable () -> Void)? = nil) {
+        endBatch()
         queue.async {
-            // Swapping the lens under a shot still being read out fails that shot: wait for it.
-            if self.input?.device != device, !self.inFlight.isEmpty {
-                self.waitingLens = (device, zoom)
-                if let ready { DispatchQueue.main.async { ready() } }
-                return
-            }
-            self.waitingLens = nil
-            self.swap(to: device)
-            self.levelFront()
-            self.applyZoom(zoom)
-            if let ready { DispatchQueue.main.async { ready() } }
+            self.asked = (device, zoom)
+            self.place(ready)
         }
-    }
-
-    /// Another lens in: the settings made by hand go with it (`carryManual`); a focus point or an AE/AF lock does not,
-    /// it was the old lens's (the page kept saying 锁定 while the new lens ran free).
-    private func swap(to device: AVCaptureDevice) {
-        guard let old = input?.device, old != device else { return }
-        _ = configure(device)
-        if old.position == device.position { carryManual(from: old, to: device) }
-        aeafLocked = false
-        backToAuto(keepingBias: true)
     }
 
     /// A new visit to the camera: no focus point or AE/AF lock left from the last one.
@@ -277,41 +456,47 @@ final class CameraController: NSObject, @unchecked Sendable {
         if let c = video.connection(with: .video), c.isVideoRotationAngleSupported(a) { c.videoRotationAngle = a }
     }
 
-    /// A lens asked for while a shot was in flight, put in when the last one lands.
-    private var waitingLens: (AVCaptureDevice, Double)?
-
-    /// A smooth zoom to `zoom` (the front camera's framings, as Camera glides between them).
-    func rampZoom(_ zoom: Double, rate: Float = 3) {
+    /// A smooth zoom to `zoom` (the front camera's framings, as Camera glides between them), on `device`'s own field of view
+    /// when the lenses are one camera.
+    func rampZoom(_ zoom: Double, on device: AVCaptureDevice? = nil, rate: Float = 3) {
+        endBatch()
         queue.async {
-            // Not while another lens waits for a shot to land: that lens's zoom is set when it comes in.
-            if self.waitingLens != nil { self.waitingLens?.1 = zoom; return }
-            self.askedZoom = zoom
-            guard self.format != .raw || !self.bayerSupported || self.videoSettings != nil,   // Bayer RAW refuses any zoom (see applyZoom)
-                  let d = self.input?.device, (try? d.lockForConfiguration()) != nil else { return }
-            let z = min(max(CGFloat(zoom), d.minAvailableVideoZoomFactor), d.maxAvailableVideoZoomFactor)
-            d.ramp(toVideoZoomFactor: z, withRate: rate)   // rate = doublings a second: 3 → 1 → 1.59× in about 0.2 s
+            self.asked = (device ?? self.asked?.device).map { ($0, zoom) }
+            // Not while another lens waits for a shot to land: its zoom is set when it comes in.
+            guard !self.waiting, !self.holdsAtOne, let d = self.input?.device, d == self.wantedDevice(),
+                  (try? d.lockForConfiguration()) != nil else { return }
+            d.ramp(toVideoZoomFactor: self.deviceZoom(on: d), withRate: rate)   // rate = doublings a second: 3 → 1 → 1.59× in about 0.2 s
             d.unlockForConfiguration()
         }
     }
 
-    /// The current lens's digital zoom, from the main actor (a pinch).
-    func setZoom(_ zoom: Double) {
-        queue.async {
-            if self.waitingLens != nil { self.waitingLens?.1 = zoom } else { self.applyZoom(zoom) }
+    /// The digital zoom, from the main actor (a pinch, a dial): on `device`, or the lens in use.
+    func setZoom(_ zoom: Double, on device: AVCaptureDevice? = nil) {
+        latest("zoom") {
+            self.asked = (device ?? self.asked?.device).map { ($0, zoom) }
+            guard !self.waiting else { return }
+            if let want = self.wantedDevice(), want == self.input?.device { self.applyZoom() } else { self.place() }
         }
     }
 
     /// Bayer RAW refuses any digital zoom (an ObjC exception), and setting 1× just before the shot
     /// caught the sensor still in its 2× read-out: the CFA shifted, the file came out purple. So under
-    /// RAW the lens stays at 1×; the page enlarges its picture instead, and the zoom asked for (`askedZoom`)
+    /// RAW the lens stays at 1×; the page enlarges its picture instead, and the zoom asked for (`asked`)
     /// becomes the shot's crop.
-    private var askedZoom = 1.0
+    private var holdsAtOne: Bool { format == .raw && bayerSupported && videoSettings == nil }
 
-    private func applyZoom(_ zoom: Double) {
-        askedZoom = zoom
-        let zoom = format == .raw && bayerSupported && videoSettings == nil ? 1 : zoom
+    /// `asked` as the zoom factor of the camera that is in.
+    private func deviceZoom(on d: AVCaptureDevice) -> CGFloat {
+        var z = holdsAtOne ? 1 : asked?.zoom ?? 1
+        if let fused, d == fused.device, let asked, let mm = lenses.first(where: { $0.device == asked.device })?.millimetres {
+            z = fused.zoom(Double(mm) * asked.zoom)
+        }
+        return min(max(CGFloat(z), d.minAvailableVideoZoomFactor), d.maxAvailableVideoZoomFactor)
+    }
+
+    private func applyZoom() {
         guard let d = input?.device, (try? d.lockForConfiguration()) != nil else { return }
-        d.videoZoomFactor = min(max(CGFloat(zoom), d.minAvailableVideoZoomFactor), d.maxAvailableVideoZoomFactor)
+        d.videoZoomFactor = deviceZoom(on: d)
         d.unlockForConfiguration()
     }
 
@@ -320,11 +505,17 @@ final class CameraController: NSObject, @unchecked Sendable {
         session.beginConfiguration()
         defer { session.commitConfiguration() }
         session.sessionPreset = .photo
-        if let input { session.removeInput(input) }
+        if let input, session.inputs.contains(input) { session.removeInput(input) }
         guard session.canAddInput(newInput) else { return String(localized: "相机无法启动") }
         session.addInput(newInput)
         input = newInput
         if device.position == .front { useSquareSensor(device) }
+        // The virtual camera changes lens only as the zoom passes one, never by itself in the dark: the lens the dial names
+        // is the lens that shoots.
+        if device.primaryConstituentDeviceSwitchingBehavior != .unsupported, (try? device.lockForConfiguration()) != nil {
+            device.setPrimaryConstituentDeviceSwitchingBehavior(.restricted, restrictedSwitchingBehaviorConditions: .videoZoomChanged)
+            device.unlockForConfiguration()
+        }
         if !session.outputs.contains(output) {
             guard session.canAddOutput(output) else { return String(localized: "相机无法启动") }
             session.addOutput(output)
@@ -348,7 +539,12 @@ final class CameraController: NSObject, @unchecked Sendable {
               device.activeFormat.secondaryNativeResolutionZoomFactors.map { String(format: "%.1fx", $0) }.joined(separator: ", "))
         // Bayer RAW formats are listed only while ProRAW is off: look, then set what the format wants.
         output.isAppleProRAWEnabled = false
-        bayerSupported = output.availableRawPhotoPixelFormatTypes.contains { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
+        if device.isVirtualDevice {
+            bayerSupported = asked.flatMap { facts[$0.device.uniqueID] }?.bayer ?? facts.values.contains(where: \.bayer)
+        } else {
+            bayerSupported = output.availableRawPhotoPixelFormatTypes.contains { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
+            facts[device.uniqueID] = LensFacts(bayer: bayerSupported, sizes: Self.sizes(device))
+        }
         output.isAppleProRAWEnabled = format == .proRAW && output.isAppleProRAWSupported
         if videoSettings != nil { applyVideo() }
         // An iPad with another window beside this one: the camera stops there unless asked for.
@@ -375,6 +571,10 @@ final class CameraController: NSObject, @unchecked Sendable {
         // as Apple names them), so the size and ProRAW rules (12 or ≥ 40 MP) are the back camera's.
         let crop = d.width == d.height ? 0.75 : 1
         return Int((Double(d.width) * Double(d.height) * crop / 1_000_000).rounded(.down))
+    }
+
+    private static func sizes(_ d: AVCaptureDevice) -> [Int] {
+        Array(Set(d.activeFormat.supportedMaxPhotoDimensions.map(megapixels).filter { $0 >= 5 })).sorted()
     }
 
     /// Portrait or landscape framing on the front camera (the phone held upright either way).
@@ -419,7 +619,8 @@ final class CameraController: NSObject, @unchecked Sendable {
         guard let device = input?.device else { return }
         let sizes = device.activeFormat.supportedMaxPhotoDimensions
             .sorted { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) }
-        if let pick = sizes.last(where: { Self.megapixels($0) == preferredMP }) ?? sizes.last {
+        if let pick = sizes.last(where: { Self.megapixels($0) == preferredMP }) ?? sizes.last,
+           pick.width != output.maxPhotoDimensions.width || pick.height != output.maxPhotoDimensions.height {
             output.maxPhotoDimensions = pick
         }
     }
@@ -443,7 +644,12 @@ final class CameraController: NSObject, @unchecked Sendable {
             self.applySize()
             self.session.commitConfiguration()
             // RAW holds the lens at 1× (`applyZoom`); leaving it, the zoom comes back from the page.
-            if f == .raw, self.bayerSupported, device.videoZoomFactor != 1 { self.applyZoom(1) }
+            if self.holdsAtOne, !device.isVirtualDevice, device.videoZoomFactor != 1 { self.applyZoom() }
+            // Already on the virtual camera, and it has no ProRAW: `place` looks only when it goes in.
+            if f == .proRAW, self.isFused, !self.output.isAppleProRAWSupported {
+                self.flags.withLock { _ = self.fusedFails.insert(f) }
+                self.place()
+            }
             NSLog("SpektraLab capture: mode %@ %d MP in %.0f ms", f.rawValue, mp, (CACurrentMediaTime() - t0) * 1000)
         }
     }
@@ -458,7 +664,8 @@ final class CameraController: NSObject, @unchecked Sendable {
         queue.async {
             guard v != self.videoSettings else { return }
             self.videoSettings = v
-            self.applyVideo()
+            // Video is one lens's: swapping the camera sets its format too (`configure`).
+            if let want = self.wantedDevice(), want != self.input?.device { self.place() } else { self.applyVideo() }
         }
     }
 
@@ -493,7 +700,7 @@ final class CameraController: NSObject, @unchecked Sendable {
             output.isAppleProRAWEnabled = format == .proRAW && output.isAppleProRAWSupported
         }
         levelFront()
-        applyZoom(askedZoom)
+        applyZoom()
     }
 
     /// How far a recording must turn (degrees, clockwise) to stand as the phone is held: its frames come at the
@@ -517,20 +724,28 @@ final class CameraController: NSObject, @unchecked Sendable {
     // MARK: exposure, white balance, focus
 
     private func adjust(_ body: @escaping (AVCaptureDevice) -> Void) {
-        queue.async {
-            guard let d = self.input?.device, (try? d.lockForConfiguration()) != nil else { return }
-            body(d)
-            d.unlockForConfiguration()
-        }
+        endBatch()
+        queue.async { self.adjustNow(body) }
+    }
+
+    private func adjustNow(_ body: (AVCaptureDevice) -> Void) {
+        guard let d = input?.device, (try? d.lockForConfiguration()) != nil else { return }
+        body(d)
+        d.unlockForConfiguration()
+    }
+
+    /// As `adjust`, but only the newest of its kind (a dial under a finger).
+    private func adjustLatest(_ kind: String, replacing: [String] = [], _ body: @escaping (AVCaptureDevice) -> Void) {
+        latest(kind, replacing: replacing) { self.adjustNow(body) }
     }
 
     func setBias(_ ev: Float) {
-        adjust { d in d.setExposureTargetBias(min(max(ev, d.minExposureTargetBias), d.maxExposureTargetBias)) }
+        adjustLatest("bias") { d in d.setExposureTargetBias(min(max(ev, d.minExposureTargetBias), d.maxExposureTargetBias)) }
     }
 
     /// Manual shutter and ISO; nil for either keeps the current value. `auto` goes back to the meter.
     func setManual(shutter: Double?, iso: Float?) {
-        adjust { d in
+        adjustLatest(shutter == nil ? "iso" : iso == nil ? "shutter" : "manual", replacing: ["auto"]) { d in
             // Throws an ObjC exception (a crash, 2026-12-12) on a camera without custom exposure.
             guard d.isExposureModeSupported(.custom) else { return }
             let f = d.activeFormat
@@ -545,7 +760,7 @@ final class CameraController: NSObject, @unchecked Sendable {
     }
 
     func setAutoExposure() {
-        adjust { d in if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure } }
+        adjustLatest("auto", replacing: ["iso", "shutter", "manual"]) { d in if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure } }
     }
 
     /// A lens change: the new lens takes the settings made by hand — shutter, ISO, white balance, exposure bias (it came
@@ -574,7 +789,7 @@ final class CameraController: NSObject, @unchecked Sendable {
     }
 
     func setTemperature(_ kelvin: Float?) {
-        adjust { d in
+        adjustLatest("white") { d in
             guard let kelvin else {
                 if d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { d.whiteBalanceMode = .continuousAutoWhiteBalance }
                 return
@@ -687,7 +902,10 @@ final class CameraController: NSObject, @unchecked Sendable {
                     }
                     s.flash = d.hasFlash
                     s.megapixels = Self.megapixels(self.output.maxPhotoDimensions)
-                    s.sizes = Array(Set(f.supportedMaxPhotoDimensions.map(Self.megapixels).filter { $0 >= 5 })).sorted()
+                    // The virtual camera stands for a lens that can do more on its own.
+                    s.sizes = d.isVirtualDevice
+                        ? (self.asked.flatMap { self.facts[$0.device.uniqueID] } ?? self.facts.values.max { ($0.sizes.last ?? 0) < ($1.sizes.last ?? 0) })?.sizes ?? Self.sizes(d)
+                        : Self.sizes(d)
                 }
                 s.proRAW = self.output.isAppleProRAWSupported
                 if #available(iOS 26.0, *), let d = self.input?.device, d.position == .front {
@@ -698,8 +916,11 @@ final class CameraController: NSObject, @unchecked Sendable {
                 }
                 s.bayer = self.bayerSupported
                 if let d = self.input?.device {
-                    s.rates4K = VideoSettings.rates(on: d, size: .uhd)
-                    s.rates1080 = VideoSettings.rates(on: d, size: .hd)
+                    // Looked up once a lens: it goes through every format, on the queue the dials' commands wait for.
+                    let lens = d.isVirtualDevice ? self.asked?.device ?? d : d
+                    let rates = self.videoRates[lens.uniqueID] ?? (VideoSettings.rates(on: lens, size: .uhd), VideoSettings.rates(on: lens, size: .hd))
+                    self.videoRates[lens.uniqueID] = rates
+                    (s.rates4K, s.rates1080) = rates
                 }
                 if let a = self.rotation?.videoRotationAngleForHorizonLevelPreview { s.framesLandscape = Int(a.rounded()) % 180 == 0 }
                 done.resume(returning: s)
@@ -768,19 +989,18 @@ final class CameraController: NSObject, @unchecked Sendable {
                         connection.isVideoMirrored = front
                     }
                 }
+                // One lens's picture, the one the dial names, not two lenses blended.
+                if self.isFused, settings.isAutoVirtualDeviceFusionEnabled { settings.isAutoVirtualDeviceFusionEnabled = false }
                 let id = settings.uniqueID
-                let zoom = raw && self.format == .raw && self.bayerSupported
-                    ? self.askedZoom : Double(self.input?.device.videoZoomFactor ?? 1)
+                let zoom = raw && self.holdsAtOne ? self.asked?.zoom ?? 1 : Double(self.input?.device.videoZoomFactor ?? 1)
+                // On the virtual camera the crop is against the lens that took the picture, which the photo names.
+                let bases = self.isFused ? Dictionary(self.fused?.steps.map { ($0.lens.device.deviceType, $0.factor) } ?? [], uniquingKeysWith: { a, _ in a }) : [:]
                 let asked = Int(max(settings.maxPhotoDimensions.width, settings.maxPhotoDimensions.height))
-                let delegate = PhotoDelegate(isRAW: raw, zoom: zoom, asked: asked) { [weak self] result in
+                let delegate = PhotoDelegate(isRAW: raw, zoom: zoom, bases: bases, asked: asked) { [weak self] result in
                     self?.queue.async {
                         guard let self else { return }
                         self.inFlight[id] = nil
-                        if self.inFlight.isEmpty, let (d, z) = self.waitingLens {
-                            self.waitingLens = nil
-                            self.swap(to: d)
-                            self.applyZoom(z)
-                        }
+                        if self.inFlight.isEmpty, self.waiting { self.place() }
                     }
                     done.resume(with: result)
                 }
@@ -799,8 +1019,11 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapt
         if output === audio { onAudioSample?(sampleBuffer); return }
         onVideoSample?(sampleBuffer)
         if let onFrame, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) { onFrame(pixels) }
+        countArrivals()
         frameCount += 1
-        guard frameCount % 6 == 0, onHistogram != nil || onLevels != nil, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        // The film viewfinder's exposure ten times a second, so that it keeps up with the exposure dial; the histogram five.
+        let drawn = frameCount % 6 == 0
+        guard frameCount % 3 == 0, drawn || onLevels != nil, onHistogram != nil || onLevels != nil, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(buffer) else { return }
@@ -822,27 +1045,38 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapt
             }
             y += step
         }
-        let top = max(bins.max() ?? 1, 1)
-        onHistogram?(bins.map { $0 / top })
+        if drawn {
+            let top = max(bins.max() ?? 1, 1)
+            onHistogram?(bins.map { $0 / top })
+        }
         onLevels?(levels)
     }
 }
 
 private final class PhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
     let isRAW: Bool
-    let zoom: Double
+    private(set) var zoom: Double
+    /// Where each lens of a virtual camera starts on its zoom; empty for a single lens.
+    let bases: [AVCaptureDevice.DeviceType: Double]
     let asked: Int
     let finish: (Result<CameraController.Shot, Error>) -> Void
+    private let full: Double
     private var data: Data?
 
-    init(isRAW: Bool, zoom: Double, asked: Int, finish: @escaping (Result<CameraController.Shot, Error>) -> Void) {
+    init(isRAW: Bool, zoom: Double, bases: [AVCaptureDevice.DeviceType: Double], asked: Int, finish: @escaping (Result<CameraController.Shot, Error>) -> Void) {
         self.isRAW = isRAW
-        self.zoom = zoom
+        self.zoom = zoom / (bases.values.filter { $0 <= zoom + 1e-6 }.max() ?? 1)
+        self.full = zoom
+        self.bases = bases
         self.asked = asked
         self.finish = finish
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        if let base = photo.sourceDeviceType.flatMap({ bases[$0] }) {
+            zoom = max(full / base, 1)
+            NSLog("SpektraLab capture: shot by %@, %.2f× of its own view", photo.sourceDeviceType?.rawValue ?? "?", zoom)
+        }
         if error == nil, !isRAW || photo.isRawPhoto { data = photo.fileDataRepresentation() }
     }
 

@@ -6,157 +6,49 @@ import PhotosUI
 import UniformTypeIdentifiers
 
 extension PhotoLibraryView {
-    var sectionHeader: some View {
-        HStack(alignment: .center, spacing: 8) {
-            if selecting {
-                Text(showingSystemPhotos ? String(localized: "轻点选择") : String(localized: "轻点选择 · 横向滑动连选"))   // 系统相册: taps only
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.labCream.opacity(0.76))
-                Spacer()
-                Text(showingSystemPhotos ? "\(selectedAssets.count)" : "\(selected.count) / \(visiblePhotos.count)")
-                    .font(.caption2.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.labCream.opacity(0.5))
-            } else {
-                ScrollViewReader { row in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        if source == "photos" { chip(String(localized: "系统相册"), "photos", symbol: "photo.on.rectangle") }
-                        chip(String(localized: "全部 \(model.library.count)"), "all")
-                        chip(String(localized: "拍摄"), "captured", symbol: "camera")
-                        chip(String(localized: "导入"), "imported")
-                        chip(String(localized: "收藏"), "favorite", symbol: "heart")
-                        chip(String(localized: "已调色"), "edited")
-                        chip("RAW", "raw")
-                        if count("pair") > 0 { chip(String(localized: "双拼"), "pair") }
-                        starChip.id("stars")
-                        filmChip.id("film")
-                        if !model.trash.isEmpty { trashChip }
-                    }
+    /// Under the switch: the album shown, or the filter that is on, with the way off it.
+    @ViewBuilder var sectionHeader: some View {
+        if selecting {
+            Text(showingSystemPhotos ? String(localized: "轻点选择") : String(localized: "轻点选择 · 横向滑动连选"))   // 系统相册: taps only
+                .font(.subheadline)
+                .foregroundStyle(Color.labDim)
+        } else if showingSystemPhotos {
+            PhotoAlbumMenu(feed: photosFeed).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        } else if filter != "all" {
+            Button { withAnimation(.snappy(duration: 0.2)) { filter = "all" } } label: {
+                HStack(spacing: 6) {
+                    Text("\(filterTitle) \(visiblePhotos.count)")
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
                 }
-                // Off at the screen's edge on the left, and the last one clear of the soft edge on the right.
-                .contentMargins(.leading, 14, for: .scrollContent)
-                .contentMargins(.trailing, 32, for: .scrollContent)
-                .padding(.leading, -14)
-                // The chosen one into sight: at the row's soft edge it stayed half hidden.
-                .onChange(of: filter, initial: true) { withAnimation(.snappy) { row.scrollTo(["film", "stars"].first { filter.hasPrefix($0 + ":") } ?? filter, anchor: .center) } }
-                }
-                // Clipped, with a soft edge: the chips used to run on under the sort button.
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
-                                     startPoint: .leading, endPoint: .trailing))
-                if showingSystemPhotos { PhotoAlbumMenu(feed: photosFeed) } else { cullButton; sortMenu.fixedSize() }
+                .font(.system(.footnote, weight: .medium))
+                .foregroundStyle(Color.labOnCream)
+                .padding(.horizontal, 13).frame(height: 32)
+                .background(Color.labCream, in: Capsule())
+                .frame(minHeight: 44)
             }
+            .buttonStyle(.plain)
+            .accessibilityHint(String(localized: "显示全部照片"))
         }
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)        // as large as fits the capsules
     }
 
-    /// 挑片, always in reach beside the sort (it was the last chip of the row, off screen); the count of
-    /// never-exported shots on it.
-    var cullButton: some View {
-        let unexported = model.unexportedShots().count
-        return Button { culling = true } label: {
-            Image(systemName: "checkmark.rectangle.stack")
-                .font(.system(.caption, weight: .bold))
-                .foregroundStyle(unexported > 0 ? Color.labRed : Color.labCream.opacity(0.85))
-                .frame(width: 32, height: 32)
-                .labGlassInteractive(in: Circle())
-                .overlay(alignment: .topTrailing) {
-                    if unexported > 0 {
-                        Text("\(unexported)")
-                            .fixedSize()
-                            .font(.system(.caption2, weight: .bold).monospacedDigit())
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
-                            .background(Color.labRed, in: Capsule())
-                            .offset(x: 6, y: -5)
-                    }
-                }
+    /// The menu's filters, and the films some photo is on, by how many.
+    @ViewBuilder var filterItems: some View {
+        Picker(String(localized: "筛选"), selection: Binding(get: { filter }, set: { new in withAnimation(.snappy(duration: 0.2)) { filter = new } })) {
+            Text(String(localized: "全部照片")).tag("all")
+            Text(String(localized: "收藏")).tag("favorite")
+            Text(String(localized: "拍摄")).tag("captured")
+            Text(String(localized: "导入")).tag("imported")
+            Text(String(localized: "已调色")).tag("edited")
+            Text("RAW").tag("raw")
+            if count("pair") > 0 { Text(String(localized: "双拼")).tag("pair") }
         }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .padding(6).contentShape(Rectangle()).padding(-6)   // a 44 pt target around the 32 pt circle
-        .accessibilityLabel(unexported > 0 ? String(localized: "挑片，\(unexported) 张没导出") : String(localized: "挑片"))
-        .accessibilityRemoveTraits(.isSelected)      // a checkmark symbol brings it along
-    }
-
-    /// One filter, a tap away; the chosen one lit in amber.
-    func chip(_ title: String, _ value: String, symbol: String? = nil) -> some View {
-        let on = filter == value
-        return Button {
-            withAnimation(.snappy(duration: 0.2)) { filter = value }
-        } label: {
-            HStack(spacing: 4) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
-                Text(title)
-            }
-            .font(.system(.caption, weight: .semibold))
-            .padding(.horizontal, 11)
-            .frame(height: 30)
-            .foregroundStyle(on ? Color.black : Color.labCream.opacity(0.8))
-            .background(on ? AnyShapeStyle(Color.labRed) : AnyShapeStyle(Color.white.opacity(0.07)), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .id(value)
-    }
-
-    /// 最近删除 (a sheet, not a filter), while anything is in it.
-    var trashChip: some View {
-        Button { showingTrash = true } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "trash").font(.system(size: 10, weight: .semibold))
-                Text(String(localized: "最近删除 \(model.trash.count)"))
-            }
-            .font(.system(.caption, weight: .semibold))
-            .padding(.horizontal, 11)
-            .frame(height: 30)
-            .foregroundStyle(Color.labCream.opacity(0.8))
-            .background(Color.white.opacity(0.07), in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// The films some photo is on, by how many.
-    var filmChip: some View {
-        menuChip(String(localized: "胶片"), "film", on: filter.hasPrefix("film:")) {
+        .pickerStyle(.inline)
+        Menu(String(localized: "胶片")) {
             let films = Dictionary(grouping: model.library, by: \.recipe.filmID).sorted { $0.value.count > $1.value.count }
             ForEach(films, id: \.key) { film, photos in
                 Button("\(model.filmName(for: film)) · \(photos.count)") { filter = "film:" + film }
             }
         }
-    }
-
-    /// 星级: so many stars or more, or the photos that have none.
-    var starChip: some View {
-        menuChip(String(localized: "星级"), "star", on: filter.hasPrefix("stars:")) {
-            ForEach([5, 4, 3, 2, 1, 0], id: \.self) { n in
-                Button("\(Self.starsTitle(n)) · \(count("stars:\(n)"))") { filter = "stars:\(n)" }
-            }
-        }
-    }
-
-    static func starsTitle(_ n: Int) -> String {
-        switch n {
-        case 0: String(localized: "没评星")
-        case 5: String(localized: "5 星")
-        default: String(localized: "\(n) 星及以上")
-        }
-    }
-
-    private func menuChip(_ title: String, _ symbol: String, on: Bool, @ViewBuilder items: () -> some View) -> some View {
-        Menu(content: items) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
-                Text(on ? filterTitle : title)
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
-            }
-            .font(.system(.caption, weight: .semibold))
-            .padding(.horizontal, 11)
-            .frame(height: 30)
-            .foregroundStyle(on ? Color.black : Color.labCream.opacity(0.8))
-            .background(on ? AnyShapeStyle(Color.labRed) : AnyShapeStyle(Color.white.opacity(0.07)), in: Capsule())
-        }
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     // MARK: - filters
@@ -171,7 +63,6 @@ extension PhotoLibraryView {
         case "pair": return p.pair != nil
         default:
             if f.hasPrefix("film:") { return p.recipe.filmID == String(f.dropFirst(5)) }
-            if f.hasPrefix("stars:"), let n = Int(f.dropFirst(6)) { return n == 0 ? p.rating == 0 : p.rating >= n }
             return true
         }
     }
@@ -196,8 +87,7 @@ extension PhotoLibraryView {
         return oldestFirst ? Array(newest.reversed()) : newest
     }
 
-    var sortMenu: some View {
-        Menu {
+    @ViewBuilder var sortItems: some View {
             Picker(String(localized: "排序"), selection: $sort) {
                 Label(String(localized: "拍摄时间"), systemImage: "camera").tag("shot")
                 Label(String(localized: "添加时间"), systemImage: "plus.square.on.square").tag("added")
@@ -207,15 +97,6 @@ extension PhotoLibraryView {
                 Text(sort == "film" ? "A → Z" : String(localized: "新的在前")).tag(false)
                 Text(sort == "film" ? "Z → A" : String(localized: "旧的在前")).tag(true)
             }
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .font(.system(.caption, weight: .bold))
-                .foregroundStyle(Color.labCream.opacity(0.85))
-                .frame(width: 32, height: 32)
-                .labGlassInteractive(in: Circle())
-        }
-        .padding(6).contentShape(Rectangle()).padding(-6)   // a 44 pt target around the 32 pt circle
-        .accessibilityLabel(String(localized: "排序"))
     }
 
     func count(_ f: String) -> Int { model.library.filter { matches($0, f) }.count }
@@ -231,7 +112,6 @@ extension PhotoLibraryView {
         case "photos": return String(localized: "系统相册")
         default:
             if filter.hasPrefix("film:") { return model.filmName(for: String(filter.dropFirst(5))) }
-            if filter.hasPrefix("stars:"), let n = Int(filter.dropFirst(6)) { return Self.starsTitle(n) }
             return String(localized: "全部照片")
         }
     }
@@ -261,11 +141,17 @@ extension PhotoLibraryView {
             section: { section(photos[$0], months: $1) }, heading: { heading(photos[$0], months: $1) }, named: sort == "film",
             sought: model.editor.closedPhotoID.flatMap { id in photos.firstIndex { $0.id == id } },
             going: going.flatMap { g in photos.firstIndex { $0.id == g.id }.map { ($0, g.turn) } },
-            tap: { if selected.remove(photos[$0].id) == nil { selected.insert(photos[$0].id) } },
-            // 查看 first, as Photos does (the owner, 2026-11-17); 编辑 is in the viewer and the long-press menu.
-            viewer: selecting ? nil : { opened in
-                AnyView(PhotoViewer(model: model, ids: photos.map(\.id), opened: opened, current: opened.id).environment(model))
+            tap: { i in
+                let id = photos[i].id
+                if selecting {
+                    if selected.remove(id) == nil { selected.insert(id) }
+                } else {
+                    model.editor.wallOrder = photos.map(\.id)
+                    Task { @MainActor in await model.openLibraryPhoto(id) }
+                }
             },
+            // Straight into editing, no page between (Evan, 2027-01-01); a swipe there goes to the next photo of this wall.
+            viewer: nil,
             menu: { selecting ? nil : menu(photos[$0], at: $1) },       // while selecting, a finger held and moved is a slide
             // Every photo from the first to the finger (in the wall's order) is selected, or taken out when the first one was.
             slide: !selecting ? nil : { from, to, begins in
@@ -281,19 +167,9 @@ extension PhotoLibraryView {
         var face = TileFace(picture: .kept(photo.thumbnail))
         face.selected = selecting ? selected.contains(photo.id) : nil
         face.developing = model.developingIDs.contains(photo.id)
-        if level < 10 {             // smaller, the marks cover a third of the picture
-            face.edited = photo.isEdited
-            face.signs = [(photo.captured, "camera.fill"), (photo.pair != nil, "rectangle.split.2x1.fill"),
-                          (photo.double != nil, "square.2.layers.3d.fill"), (photo.variantOf != nil, "square.on.square")]
-                .compactMap { $0.0 ? $0.1 : nil }
-            face.hdr = photo.recipe.hdr == true
-            face.favorite = photo.favorite
-            face.rating = photo.rating
-        }
-        if level < 5 {
-            face.name = model.shortFilmName(for: photo.recipe.filmID)
-            face.source = model.recipeSourcePhotoID == photo.id
-        }
+        // Clean tiles (Evan, 2027-01-01): only the heart stands on a photo, and where a copied recipe came from.
+        if level < 10 { face.favorite = photo.favorite }
+        if level < 5 { face.source = model.recipeSourcePhotoID == photo.id }
         return face
     }
 
@@ -301,7 +177,6 @@ extension PhotoLibraryView {
         (photo.name, [model.recipeSourcePhotoID == photo.id ? String(localized: "配方来源") : nil,
                       model.filmName(for: photo.recipe.filmID),
                       photo.isEdited ? String(localized: "已调色") : nil,
-                      photo.rating > 0 ? String(localized: "\(photo.rating) 星") : nil,
                       photo.favorite ? String(localized: "已收藏") : nil].compactMap { $0 }.joined(separator: ", "))
     }
 
@@ -347,11 +222,6 @@ extension PhotoLibraryView {
             item(String(localized: "信息"), "info.circle") { infoFor = photo.id }
         ])
         first.preferredElementSize = .medium
-        let stars = UIMenu(title: String(localized: "星级"), image: UIImage(systemName: photo.rating > 0 ? "star.fill" : "star"), children: [5, 4, 3, 2, 1, 0].prefix(photo.rating > 0 ? 6 : 5).map { n in
-            let rate = item(n == 0 ? String(localized: "去掉星级") : String(localized: "\(n) 星"), n == 0 ? "star.slash" : "star") { model.rate([photo.id], n) }
-            rate.state = photo.rating == n ? .on : .off
-            return rate
-        })
 
         var recipe = [item(String(localized: "复制配方"), "doc.on.doc") { copyRecipe(from: photo.id) }]
         if let copied = model.clipboardRecipe {
@@ -374,7 +244,7 @@ extension PhotoLibraryView {
         }
 
         return UIMenu(children: [
-            first, group([stars]), group(recipe), group(more),
+            first, group(recipe), group(more),
             group([item(String(localized: "导出原片"), "doc.badge.arrow.up") { await model.shareOriginal(photo.id) }]),
             group([item(String(localized: "删除"), "trash", .destructive) { (deleteIDs, deleteFrom, showingDelete) = ([photo.id], frame, true) }])
         ])

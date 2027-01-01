@@ -133,7 +133,7 @@ struct VideoSheet: View {
             .navigationTitle(String(localized: "视频格式"))
             .navigationBarTitleDisplayMode(.inline)
         }
-        .preferredColorScheme(.dark)
+        .labScheme()
     }
 
     private func row(_ title: String, _ note: String, on: Bool, pick: @escaping () -> Void) -> some View {

@@ -19,8 +19,7 @@ struct SettingsView: View {
         UserDefaults.standard.bool(forKey: ViewModel.newPhotoKey) ? "last" : ""
     @AppStorage(ImageDecoder.previewLongEdgeKey) private var previewLongEdge = 1920
     @AppStorage("SpektraLab.lensCorrection") private var lensCorrection = true
-    @AppStorage("SpektraLab.librarySource") private var source = "app"
-    @AppStorage("SpektraLab.libraryFilter") private var filter = "all"
+    @AppStorage(LabScheme.key) private var appearance = "light"
     @State private var body_ = CameraBody.number
     @State private var nextFrame = CameraBody.nextFrame
     @State private var storage = ""
@@ -75,9 +74,12 @@ struct SettingsView: View {
         }
         // Side by side on a wide window (iPad, the Duo open): the first page is open already.
         .onAppear { if sizeClass == .regular, page == nil { page = .camera } }
+#if DEBUG
+        .onAppear { if DebugHooks.page == "settings" { page = .general } }
+#endif
         .task { refreshStorage() }
         .tint(Color.labRed)
-        .preferredColorScheme(.dark)
+        .labScheme()
         .labSheetBackground()
         .presentationSizing(.page)
         .libraryNote(model)
@@ -196,19 +198,13 @@ struct SettingsView: View {
 
     @ViewBuilder private var libraryPage: some View {
         Section {
-            Picker(String(localized: "来源"), selection: $source) {
-                Text(String(localized: "Spektra Cam 图库")).tag("app")
-                Text(String(localized: "系统相册")).tag("photos")
-            }
-            .onChange(of: source) { _, new in filter = new == "photos" ? "photos" : "all" }
             PhotoAccessRow()
         } header: {
-            Text(String(localized: "来源"))
+            Text(String(localized: "相册权限"))
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text(String(localized: "从相册添加照片时，只关联不复制，原图留在相册里。"))
                 Text(String(localized: "相册权限选了“部分照片”时，只能冲洗你选过的那些；改成“完全访问”要到系统设置 › Spektra Cam › 照片。"))
-                Text(String(localized: "“系统相册”：照片库里多一个“系统相册”视图，直接冲洗相册里的照片——原图留在相册里不动，Spektra Cam 只记下配方和冲洗后的缩略图；RAW + JPEG 的照片按 RAW 冲洗。"))
             }
         }
         Section {
@@ -321,6 +317,13 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var generalPage: some View {
+        Section {
+            Picker(String(localized: "外观"), selection: $appearance) {
+                Text(String(localized: "浅色")).tag("light")
+                Text(String(localized: "深色")).tag("dark")
+                Text(String(localized: "跟随系统")).tag("system")
+            }
+        }
         Section(String(localized: "反馈")) {
             Toggle(String(localized: "触感反馈"), isOn: $haptics)
         }
