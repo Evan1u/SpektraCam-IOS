@@ -33,6 +33,8 @@ extension Color {
     static let labDim = lab(0x6c6a64, 0xa3a199)
     /// The accent: coral. Named `labRed` from the old palette (every screen uses it).
     static let labRed = lab(0xcc785c, 0xcc785c)
+    /// Words that say something failed.
+    static let labAlarm = lab(0xa63d24, 0xff9980)
     /// A faint surface of the words' own colour, where a dark page would lay a little white.
     static func labTint(_ opacity: Double) -> Color { labCream.opacity(opacity) }
 }

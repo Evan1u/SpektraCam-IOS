@@ -23,7 +23,7 @@ struct BarTile: View {
             }
             .font(.system(.caption2, weight: .medium)).multilineTextAlignment(.center)
         }
-        .foregroundStyle(destructive ? Color(red: 1, green: 0.55, blue: 0.5) : Color.labCream)
+        .foregroundStyle(destructive ? Color.labAlarm : Color.labCream)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(destructive && enabled ? Color.red.opacity(0.22) : Color.labTint(0.12),

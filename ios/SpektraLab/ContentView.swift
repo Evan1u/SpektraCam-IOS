@@ -179,7 +179,7 @@ struct EditorView: View {
                 }
                 .padding(24)
                 .frame(maxWidth: 280)
-                .labGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(Color.labInk, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             .transition(.opacity)
             .zIndex(10)
@@ -190,7 +190,7 @@ struct EditorView: View {
     func exportNote(_ notice: ViewModel.ExportNotice) -> some View {
             Label(notice.text, systemImage: notice.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(notice.ok ? Color.labCream : Color(red: 1, green: 0.6, blue: 0.5))
+                .foregroundStyle(notice.ok ? Color.labCream : Color.labAlarm)
                 .lineLimit(2)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)

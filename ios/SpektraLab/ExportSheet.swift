@@ -103,7 +103,7 @@ struct ExportSheet: View {
                         Label(String(localized: "ProPhoto 配 8 位 JPEG 容易出现色带，建议改用 TIFF 或 HEIF。"),
                               systemImage: "exclamationmark.triangle")
                             .font(.footnote)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.labAlarm)
                     }
                 }
             }
@@ -179,7 +179,7 @@ struct ExportSheet: View {
             if lost > 0 {
                 Label(String(localized: "有 \(lost) 个水印的图片已经不在水印库里，成片上不会有。"), systemImage: "exclamationmark.triangle")
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Color.labAlarm)
             }
         } header: {
             Text(String(localized: "预计输出"))
