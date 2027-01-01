@@ -10,7 +10,7 @@ enum DialEdit: Int, CaseIterable {
 
     var name: String {
         switch self {
-        case .light: String(localized: "亮度")
+        case .light: String(localized: "光线")
         case .warmth: String(localized: "冷暖")
         case .contrast: String(localized: "对比度")
         case .colour: String(localized: "鲜艳")

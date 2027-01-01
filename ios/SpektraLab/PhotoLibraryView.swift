@@ -317,7 +317,7 @@ struct PhotoLibraryView: View {
     var header: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                Text(selecting ? (selectionCount == 0 ? String(localized: "选择照片") : String(localized: "已选 \(selectionCount) 张")) : String(localized: "照片"))
+                Text(selecting ? (selectionCount == 0 ? String(localized: "选择照片") : String(localized: "已选 \(selectionCount) 张")) : String(localized: "照片墙"))
                     .font(DialType.title(selecting ? 30 : 40))
                     .foregroundStyle(Color.labCream)
                     .lineLimit(1)
