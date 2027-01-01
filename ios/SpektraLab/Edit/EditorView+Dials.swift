@@ -1,5 +1,5 @@
-//  EditorView+Dials.swift — the phone's editing page, laid out as the filming page: film and paper at the top left, every
-//  tool at the top right, the five edits used most at the bottom right, and the coral button saves. A tool picked from
+//  EditorView+Dials.swift — the phone's editing page, laid out as the filming page: film and paper at the top right, every
+//  tool at the top left, the five edits used most at the bottom right, and the coral button saves. A tool picked from
 //  the tools dial opens its own panel (`EditTool.panel`) over the page's foot. Wide windows keep the deck (`EditorDeck`).
 
 import SwiftUI
@@ -112,7 +112,7 @@ extension EditorView {
             // The open tools dial needs the line's room.
             if openDial != .tools {
                 EditorLine(model: model, film: openDial == .film, scale: s)
-                    .dialSpot(openDial == .film ? 338 : 220, openDial == .film ? 192 : 112, in: size)
+                    .dialSpot(openDial == .film ? 102 : 220, openDial == .film ? 192 : 112, in: size)
             }
             if let id = openTool, let tool = EditTool.all.first(where: { $0.id == id }) {
                 AnyView(toolCard(tool)).frame(maxHeight: .infinity, alignment: .bottom)
@@ -124,10 +124,10 @@ extension EditorView {
                     .transition(.opacity)
             }
             ToolsDial(model: model, scale: s, open: dialOpen(.tools), pick: openTool(_:)) { AnyView(editorMenu(s)) }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .zIndex(openDial == .tools ? 2 : 1)
             EditorFilmDial(model: model, scale: s, open: dialOpen(.film), all: { browsingPapers = false })
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .zIndex(openDial == .film ? 2 : 1)
         }
     }
@@ -405,33 +405,33 @@ private struct ToolsDial: View {
         let tools = EditTool.tools(in: now, noFilm: noFilm)
         // The dots are read only while they show: a slider's tick redraws the dial otherwise.
         let changed = open ? Set(EditTool.all.filter { $0.modified(model) }.map(\.id)) : []
-        CornerDial(corner: .topTrailing, rings: [
+        CornerDial(corner: .topLeading, rings: [
             DialRing(id: "tool-\(now.rawValue)", inner: 222, outer: 364, count: tools.count, index: min(at[now] ?? min(2, tools.count - 1), tools.count - 1),
-                     step: 15, rest: 135, name: tr(now.rawValue), value: { tools[$0].title }, pick: { at[now] = $0 },
+                     step: -15, rest: 45, name: tr(now.rawValue), value: { tools[$0].title }, pick: { at[now] = $0 },
                      tap: { at[now] = $0; pick(tools[$0]) }) { pen, i, angle, on in
-                let seen = min(1, max(0, (40 - abs(angle - 135)) / 6))
+                let seen = min(1, max(0, (40 - abs(angle - 45)) / 6))
                 guard seen > 0, tools.indices.contains(i) else { return }
-                pen.word(tools[i].title, 346, angle, turn: angle - 180, size: on ? 19 : 17, medium: on, (on ? Color.labCream : .labDim).opacity(seen), anchor: .leading, fit: 116)
+                pen.word(tools[i].title, 346, angle, turn: angle, size: on ? 19 : 17, medium: on, (on ? Color.labCream : .labDim).opacity(seen), anchor: .trailing, fit: 116)
                 if changed.contains(tools[i].id) { pen.spot(355, angle, size: 3, Color.labRed.opacity(seen)) }
             },
             // The last group ends short of the Dynamic Island.
             DialRing(id: "stage", inner: 120, outer: 222, motion: .stands, count: stages.count, index: stages.firstIndex(of: now) ?? 0,
-                     step: 12.4, rest: 94.5, name: String(localized: "全部工具"), value: { tr(stages[$0].rawValue) }, pick: { stage = stages[$0] }) { pen, i, angle, on in
+                     step: -12.4, rest: 85.5, name: String(localized: "全部工具"), value: { tr(stages[$0].rawValue) }, pick: { stage = stages[$0] }) { pen, i, angle, on in
                 guard stages.indices.contains(i) else { return }
                 let title = tr(stages[i].rawValue)
                 if on {
                     let words = pen.ctx.resolve(Text(title).font(.system(size: 16, weight: .medium)))
                     let w = words.measure(in: CGSize(width: 200, height: 50)).width
-                    pen.at(207, angle, turn: angle - 180) { $0.fill(Path(roundedRect: CGRect(x: -9, y: -15, width: min(w, 78) + 18, height: 30), cornerRadius: 15), with: .color(.labCream)) }
+                    pen.at(207, angle, turn: angle) { $0.fill(Path(roundedRect: CGRect(x: -min(w, 78) - 9, y: -15, width: min(w, 78) + 18, height: 30), cornerRadius: 15), with: .color(.labCream)) }
                 }
-                pen.word(title, 207, angle, turn: angle - 180, size: 16, medium: on, on ? .labOnCream : .labCream, anchor: .leading, fit: 78)
+                pen.word(title, 207, angle, turn: angle, size: 16, medium: on, on ? .labOnCream : .labCream, anchor: .trailing, fit: 78)
             },
         ], hub: 120, scale: scale, isOpen: open, name: String(localized: "全部工具"), open: { open = true }) { pen in
-            pen.arc(String(localized: "全部工具"), 120, 135, font: .systemFont(ofSize: 15, weight: .medium), .labCream)
-            pen.symbol("slider.horizontal.3", 62, 135, size: 22)
+            pen.arc(String(localized: "全部工具"), 120, 45, font: .systemFont(ofSize: 15, weight: .medium), .labCream)
+            pen.symbol("slider.horizontal.3", 62, 45, size: 22)
         }
-        .overlay(alignment: .topTrailing) {
-            if open { menu().offset(x: -20 * scale, y: 24 * scale).transition(.opacity) }
+        .overlay(alignment: .topLeading) {
+            if open { menu().offset(x: 20 * scale, y: 24 * scale).transition(.opacity) }
         }
     }
 }

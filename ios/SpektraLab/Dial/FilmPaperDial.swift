@@ -1,4 +1,4 @@
-//  FilmPaperDial.swift — the top left dial, the same while filming and while editing: films on the outer ring, papers on
+//  FilmPaperDial.swift — the top right dial, the same while filming and while editing: films on the outer ring, papers on
 //  the inner one. And what each film is good for, in a few plain words.
 
 import SwiftUI
@@ -25,9 +25,9 @@ struct FilmPaperDial: View {
     let all: () -> Void
 
     var body: some View {
-        CornerDial(corner: .topLeading, rings: [filmRing, paperRing], hub: 84 * grow, scale: scale, isOpen: open,
+        CornerDial(corner: .topTrailing, rings: [filmRing, paperRing], hub: 84 * grow, scale: scale, isOpen: open,
                    name: String(localized: "胶卷和相纸"), open: { open = true }, shut: shut)
-            .overlay(alignment: .topLeading) {
+            .overlay(alignment: .topTrailing) {
                 if open {
                     Button(action: all) {
                         Text(String(localized: "全部")).font(.system(size: 15 * grow * scale))
@@ -37,7 +37,7 @@ struct FilmPaperDial: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "全部胶卷"))
-                    .offset(x: 5 * scale, y: 5 * scale)
+                    .offset(x: -5 * scale, y: 5 * scale)
                     .transition(.opacity)
                 }
             }
@@ -46,13 +46,13 @@ struct FilmPaperDial: View {
     private func shut(_ pen: inout DialPen) {
         if films.indices.contains(film) {
             let f = films[film]
-            pen.arc(f.name, 121, 37, font: DialType.serif(f.name.count > 13 ? 14 : 16, medium: true), .labCream, fit: f.tint == nil ? 74 : 52)
-            if let tint = f.tint { pen.filmRoll(115, 70, turn: -20, size: 0.8, tint: tint) }
+            pen.arc(f.name, 121, 143, font: DialType.serif(f.name.count > 13 ? 14 : 16, medium: true), .labCream, fit: f.tint == nil ? 74 : 52)
+            if let tint = f.tint { pen.filmRoll(115, 110, turn: 20, size: 0.8, tint: tint) }
         }
         if papers.indices.contains(paper) {
             let p = papers[paper]
-            pen.arc(p.name, 78, 45, font: DialType.serif(p.name.count > 14 ? 11 : 12.5), .labCream, fit: 78)
-            if let tint = p.tint { pen.print(48, 45, turn: -45, size: 0.86, tint: tint) }
+            pen.arc(p.name, 78, 135, font: DialType.serif(p.name.count > 14 ? 11 : 12.5), .labCream, fit: 78)
+            if let tint = p.tint { pen.print(48, 135, turn: 45, size: 0.86, tint: tint) }
         }
     }
 
@@ -64,14 +64,14 @@ struct FilmPaperDial: View {
 
     /// 1 while something this many degrees to either side of its middle is all on the page, fading as an edge cuts it.
     private static func whole(_ angle: Double, _ half: Double) -> Double {
-        min(1, max(0, 1 + (min(angle, 90 - angle) - half) / 3))
+        min(1, max(0, 1 + (min(angle - 90, 180 - angle) - half) / 3))
     }
 
     private var filmRing: DialRing {
-        DialRing(id: "film", inner: 164 * grow, outer: 240 * grow, count: films.count, index: film, step: -25, rest: 54, live: false,
+        DialRing(id: "film", inner: 164 * grow, outer: 240 * grow, count: films.count, index: film, step: -25, rest: 126, live: false,
                  name: String(localized: "胶卷"), value: { films[$0].name }, pick: { pickFilm(films[$0].id) }) { pen, i, angle, on in
             let pen = pen.grown(grow)
-            let (big, seen) = Self.near(angle, (54, 25))
+            let (big, seen) = Self.near(angle, (126, 25))
             guard seen > 0, films.indices.contains(i) else { return }
             let f = films[i]
             if let tint = f.tint {
@@ -84,10 +84,10 @@ struct FilmPaperDial: View {
     }
 
     private var paperRing: DialRing {
-        DialRing(id: "paper", inner: 84 * grow, outer: 164 * grow, count: papers.count, index: paper, step: -34, rest: 45, live: false,
+        DialRing(id: "paper", inner: 84 * grow, outer: 164 * grow, count: papers.count, index: paper, step: -34, rest: 135, live: false,
                  name: String(localized: "相纸"), value: { papers[$0].name }, pick: { pickPaper(papers[$0].id) }) { pen, i, angle, on in
             let pen = pen.grown(grow)
-            let (big, seen) = Self.near(angle, (45, 34))
+            let (big, seen) = Self.near(angle, (135, 34))
             guard seen > 0, papers.indices.contains(i) else { return }
             let p = papers[i]
             if let tint = p.tint {

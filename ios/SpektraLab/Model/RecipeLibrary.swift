@@ -118,6 +118,16 @@ extension ViewModel {
         return look
     }
 
+    /// The filming page's 片边 button, kept between visits; on until it is turned off.
+    static let cameraEdgeKey = "SpektraLab.cameraFilmEdge"
+
+    /// What a shot is developed with: the roll's look, with a film edge or without as the filming page says.
+    func shotRecipe(_ roll: String, paper: String? = nil) -> PhotoRecipe? {
+        guard var look = rollRecipe(roll, paper: paper) else { return nil }
+        look.filmBorderEnabled = UserDefaults.standard.object(forKey: Self.cameraEdgeKey) as? Bool ?? true
+        return look
+    }
+
     func rollTitle(_ roll: String) -> String {
         if roll.isEmpty { return String(localized: "无胶卷") }
         if roll.hasPrefix("recipe:"), let id = UUID(uuidString: String(roll.dropFirst(7))),

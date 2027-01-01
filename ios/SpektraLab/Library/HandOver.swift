@@ -47,7 +47,7 @@ extension ViewModel {
                 let isRAW = url.pathExtension.lowercased() == "dng"
                 let thumb = roll.isEmpty
                     ? await addShotToPhotos(data, isRAW: isRAW)
-                    : await addCapturedShot(data, isRAW: isRAW, look: rollRecipe(roll) ?? .standard, develop: develop)
+                    : await addCapturedShot(data, isRAW: isRAW, look: shotRecipe(roll) ?? .standard, develop: develop)
                 if thumb != nil { kept += 1; try? fm.removeItem(at: url) }
             }
             // The folder goes only once every shot is kept: one that failed is tried again next time.

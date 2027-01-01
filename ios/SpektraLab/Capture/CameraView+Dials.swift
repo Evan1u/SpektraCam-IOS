@@ -44,6 +44,9 @@ extension CameraView {
                     .overlay(alignment: .bottomTrailing) {
                         if front && status.turnsFraming { frameTurnButton.padding(8).finderClear("frame", $finderControls) }
                     }
+                    .overlay(alignment: .bottomLeading) {
+                        if !noFilm && !videoMode { edgeButton(s).padding(10 * s).finderClear("edge", $finderControls) }
+                    }
                     .overlay {
                         // With a dial open, a tap on the picture only puts it away.
                         if openDial != nil {
@@ -60,9 +63,9 @@ extension CameraView {
                 modeSwitch().dialSpot(220, -192, in: size)
                 AnyView(focalDial(s)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 // The open one over the other.
-                AnyView(cameraDial(s)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                AnyView(cameraDial(s)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .zIndex(openDial == .camera ? 2 : 1)
-                AnyView(filmDial(s)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                AnyView(filmDial(s)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .zIndex(openDial == .film ? 2 : 1)
             }
         }
@@ -81,8 +84,8 @@ extension CameraView {
                 Text(FilmWords.narrow(roll, model.catalog.stock(roll)))
                     .font(.system(size: 13 * s))
                     .lineLimit(3).minimumScaleFactor(0.8).multilineTextAlignment(.center)
-                    .frame(width: 114 * s, height: 50 * s)      // what the closed dial on the right leaves
-                    .dialSpot(283, 121, in: size)
+                    .frame(width: 114 * s, height: 50 * s)      // what the closed dial on the left leaves
+                    .dialSpot(157, 121, in: size)
             } else {
                 HStack(spacing: 12 * s) {
                     Text(shutterText(status.shutter).replacingOccurrences(of: " s", with: status.shutter >= 0.5 ? " s" : "")).fontWeight(.medium)
@@ -96,7 +99,7 @@ extension CameraView {
                 .contentShape(Rectangle())
                 .onTapGesture { openDial = .camera }
                 .accessibilityElement(children: .combine)
-                .dialSpot(openDial == nil ? 220 : 160, openDial == nil ? 112 : 134, in: size)
+                .dialSpot(openDial == nil ? 220 : 280, openDial == nil ? 112 : 134, in: size)
             }
         }
         .foregroundStyle(Color.labCream)
@@ -105,6 +108,27 @@ extension CameraView {
 
     static func evText(_ ev: Float) -> String {
         abs(ev) < 0.05 ? "0" : String(format: abs(ev - ev.rounded()) < 0.05 ? "%+.0f" : "%+.1f", ev)
+    }
+
+    /// 片边 on or off for the next shots: filled while on.
+    private func edgeButton(_ s: CGFloat) -> some View {
+        Button { filmEdge.toggle() } label: {
+            HStack(spacing: 6 * s) {
+                Image(systemName: "film")
+                Text(String(localized: "片边"))
+            }
+            .font(.system(size: 14 * s, weight: .medium))
+            .lineLimit(1).fixedSize()
+            .foregroundStyle(filmEdge ? Color.black : .white)
+            .padding(.horizontal, 13 * s).frame(height: 36 * s)
+            .background(filmEdge ? Color.white.opacity(0.92) : Color.black.opacity(0.45), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: filmEdge) { _, _ in haptics }
+        .accessibilityLabel(String(localized: "片边"))
+        .accessibilityAddTraits(filmEdge ? .isSelected : [])
     }
 
     // MARK: bottom left
@@ -231,33 +255,33 @@ extension CameraView {
     private func cameraDial(_ s: CGFloat) -> some View {
         let marks = marks(dialMode)
         let modes = DialMode.allCases
-        let values = DialRing(id: "value-\(dialMode.label)", inner: 133, outer: 206, count: marks.labels.count, index: marks.index, step: 17, rest: 135,
+        let values = DialRing(id: "value-\(dialMode.label)", inner: 133, outer: 206, count: marks.labels.count, index: marks.index, step: -17, rest: 45,
                               live: dialMode != .format, name: dialMode.name, value: { marks.labels[$0] }, pick: marks.pick) { pen, i, angle, on in
-            let away = abs(angle - 135), seen = min(1, max(0, (44 - away) / 8))
+            let away = abs(angle - 45), seen = min(1, max(0, (44 - away) / 8))
             guard seen > 0, marks.labels.indices.contains(i) else { return }
             pen.tick(206, angle, on: on, opacity: seen)
-            if i > 0 { pen.tick(206, angle - 8.5, on: false, opacity: seen) }
+            if i > 0 { pen.tick(206, angle + 8.5, on: false, opacity: seen) }
             // "HEIF 48" is longer than the ring is wide.
-            pen.word(marks.labels[i], dialMode == .format ? 184 : 179, angle, turn: angle - 180, size: on ? 18 : 15, medium: on,
-                     (on ? Color.labCream : .labDim).opacity(seen), anchor: .leading, fit: dialMode == .format ? 47 : 44)
+            pen.word(marks.labels[i], dialMode == .format ? 184 : 179, angle, turn: angle, size: on ? 18 : 15, medium: on,
+                     (on ? Color.labCream : .labDim).opacity(seen), anchor: .trailing, fit: dialMode == .format ? 47 : 44)
         }
-        let kinds = DialRing(id: "mode", inner: 84, outer: 133, motion: .stands, count: modes.count, index: dialMode.rawValue, step: 16.5, rest: 102,
+        let kinds = DialRing(id: "mode", inner: 84, outer: 133, motion: .stands, count: modes.count, index: dialMode.rawValue, step: -16.5, rest: 78,
                              name: String(localized: "相机设置"), value: { modes[$0].name }, pick: { dialMode = modes[$0] }) { pen, i, angle, on in
             if on { pen.spot(109, angle, size: 17, .labCream) }
             pen.word(modes[i].label, 109, angle, size: 13, medium: on, on ? .labOnCream : .labCream)
         }
-        return CornerDial(corner: .topTrailing, rings: [values, kinds], hub: 84, scale: s, isOpen: openDial == .camera,
+        return CornerDial(corner: .topLeading, rings: [values, kinds], hub: 84, scale: s, isOpen: openDial == .camera,
                           name: String(localized: "相机设置"), open: { openDial = .camera }) { pen in
-            pen.arc(dialMode.name, 120, 135, font: .systemFont(ofSize: 15, weight: .medium), .labCream)
-            for a in [115.0, 125, 135, 145, 155] {
+            pen.arc(dialMode.name, 120, 45, font: .systemFont(ofSize: 15, weight: .medium), .labCream)
+            for a in [25.0, 35, 45, 55, 65] {
                 var line = Path()
-                line.move(to: pen.point(62, a)); line.addLine(to: pen.point(a == 135 ? 76 : 72, a))
-                pen.ctx.stroke(line, with: .color(Color.labCream.opacity(a == 135 ? 1 : 0.35)),
-                               style: StrokeStyle(lineWidth: (a == 135 ? 3 : 1.5) * s, lineCap: .round))
+                line.move(to: pen.point(62, a)); line.addLine(to: pen.point(a == 45 ? 76 : 72, a))
+                pen.ctx.stroke(line, with: .color(Color.labCream.opacity(a == 45 ? 1 : 0.35)),
+                               style: StrokeStyle(lineWidth: (a == 45 ? 3 : 1.5) * s, lineCap: .round))
             }
         }
         .disabled(recordingSince != nil && dialMode == .format)
-        .overlay(alignment: .topTrailing) {
+        .overlay(alignment: .topLeading) {
             if openDial == .camera {
                 Button { if let auto = marks.auto { auto() } else { choosingFormat = true } } label: {
                     let on = marks.auto != nil && marks.isAuto
@@ -272,7 +296,7 @@ extension CameraView {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(dialMode == .format ? String(localized: "拍摄格式") : marks.isAuto ? String(localized: "自动") : String(localized: "恢复自动"))
-                .offset(x: -3 * s, y: 5 * s)
+                .offset(x: 3 * s, y: 5 * s)
                 .transition(.opacity)
             }
         }

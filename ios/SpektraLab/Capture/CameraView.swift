@@ -36,6 +36,8 @@ struct CameraView: View {
     /// Develop every shot with the roll's look and put the print in Photos.
     /// The viewfinder in the roll's colours (a cube baked through the engine), or plain.
     @AppStorage("SpektraLab.cameraFilmLook") var filmLook = true
+    /// Shots are developed with the film's edge round them (`ViewModel.shotRecipe`).
+    @AppStorage(ViewModel.cameraEdgeKey) var filmEdge = true
     /// The lens row's labels: "x" zoom factors as the Camera app shows them (0.5, 1×, 2, 4), or "mm" focal lengths.
     @AppStorage("SpektraLab.cameraLensLabel") var lensLabel = "x"
     @State var finder = FilmViewfinderRenderer.shared
@@ -478,6 +480,7 @@ struct CameraView: View {
 
     @ViewBuilder var moreMenuItems: some View {
             Toggle(String(localized: "同时存入“照片”"), isOn: $toPhotos)
+            if !noFilm { Toggle(String(localized: "片边"), isOn: $filmEdge) }
             Divider()
             Picker(String(localized: "镜头显示"), selection: $lensLabel) {
                 Text(String(localized: "倍率（0.5 · 1 · 2 · 4）")).tag("x")

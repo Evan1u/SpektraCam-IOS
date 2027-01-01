@@ -236,7 +236,7 @@ extension CameraView {
         pending += 1
         withAnimation(.easeOut(duration: 0.06)) { blink = true }
         withAnimation(.easeIn(duration: 0.2).delay(0.06)) { blink = false }
-        var shotLook = model.rollRecipe(roll, paper: rollPaper)
+        var shotLook = model.shotRecipe(roll, paper: rollPaper)
         // The exposure dragged in the viewfinder (the sun) is the photographer's: kept in the photo as its exposure
         // compensation, on top of the develop's own meter — which otherwise re-metered it away. Not in manual mode.
         // A recipe's own compensation stays under it: the viewfinder shows the two together.
