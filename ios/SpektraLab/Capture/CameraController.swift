@@ -194,11 +194,13 @@ final class CameraController: NSObject, @unchecked Sendable {
         let problem = configure(want)
         applyZoom()
         session.commitConfiguration()
+        settled()
         if want == fused?.device, problem != nil || (format == .proRAW && !output.isAppleProRAWSupported) || !hasTwelve(want) {
             NSLog("SpektraLab capture: no %@ on the virtual camera here", format.rawValue)
             flags.withLock { _ = fusedFails.insert(format) }
             guard problem != nil, let single = asked?.device else { place(ready); return }
             _ = configure(single)             // nothing is in
+            settled()
             levelFront()
             applyZoom()
             afterFrames(3, ready)
@@ -214,6 +216,13 @@ final class CameraController: NSObject, @unchecked Sendable {
         applyZoom()                           // a new format starts at 1× once committed
         NSLog("SpektraLab capture: to %@ in %.0f ms", want.localizedName, (CACurrentMediaTime() - t0) * 1000)
         afterFrames(3, ready)
+    }
+
+    /// After a commit: the preset's format is in only then, and the sizes read inside the configuration may be the old one's.
+    private func settled() {
+        guard let d = input?.device else { return }
+        if videoSettings == nil { applySize() }
+        if !d.isVirtualDevice, videoSettings == nil { facts[d.uniqueID] = LensFacts(bayer: bayerSupported, sizes: Self.sizes(d)) }
     }
 
     private func hasTwelve(_ d: AVCaptureDevice) -> Bool {
@@ -336,6 +345,7 @@ final class CameraController: NSObject, @unchecked Sendable {
             self.asked = (main.device, 1)
             // The single lens first, which says what the page can offer (`facts`); then the one that will run.
             _ = self.configure(main.device)
+            self.settled()
             self.place()
             NSLog("SpektraLab capture: prepared in %.0f ms", (CACurrentMediaTime() - t0) * 1000)
         }
@@ -358,6 +368,7 @@ final class CameraController: NSObject, @unchecked Sendable {
                     }
                     self.asked = (main.device, 1)
                     if let problem = self.configure(main.device) { done.resume(returning: problem); return }
+                    self.settled()
                     self.place()
                 }
                 self.levelFront()
@@ -608,7 +619,8 @@ final class CameraController: NSObject, @unchecked Sendable {
         guard let device = input?.device else { return }
         let sizes = device.activeFormat.supportedMaxPhotoDimensions
             .sorted { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) }
-        if let pick = sizes.last(where: { Self.megapixels($0) == preferredMP }) ?? sizes.last {
+        if let pick = sizes.last(where: { Self.megapixels($0) == preferredMP }) ?? sizes.last,
+           pick.width != output.maxPhotoDimensions.width || pick.height != output.maxPhotoDimensions.height {
             output.maxPhotoDimensions = pick
         }
     }
@@ -633,6 +645,11 @@ final class CameraController: NSObject, @unchecked Sendable {
             self.session.commitConfiguration()
             // RAW holds the lens at 1× (`applyZoom`); leaving it, the zoom comes back from the page.
             if self.holdsAtOne, !device.isVirtualDevice, device.videoZoomFactor != 1 { self.applyZoom() }
+            // Already on the virtual camera, and it has no ProRAW: `place` looks only when it goes in.
+            if f == .proRAW, self.isFused, !self.output.isAppleProRAWSupported {
+                self.flags.withLock { _ = self.fusedFails.insert(f) }
+                self.place()
+            }
             NSLog("SpektraLab capture: mode %@ %d MP in %.0f ms", f.rawValue, mp, (CACurrentMediaTime() - t0) * 1000)
         }
     }
@@ -647,7 +664,8 @@ final class CameraController: NSObject, @unchecked Sendable {
         queue.async {
             guard v != self.videoSettings else { return }
             self.videoSettings = v
-            self.applyVideo()
+            // Video is one lens's: swapping the camera sets its format too (`configure`).
+            if let want = self.wantedDevice(), want != self.input?.device { self.place() } else { self.applyVideo() }
         }
     }
 

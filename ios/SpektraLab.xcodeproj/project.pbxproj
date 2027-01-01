@@ -35,6 +35,7 @@
 		79CABA3BA4F03790402F16E4 /* CameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraView.swift; sourceTree = "<group>"; };
 		34A8AA6465A782FFA1EAD241 /* FilmVideoRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmVideoRecorder.swift; sourceTree = "<group>"; };
 		B416C9C160B7ED1FE5400EA3 /* FilmViewfinder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmViewfinder.swift; sourceTree = "<group>"; };
+		0207803A6D041FF2E1CDB2A1 /* FusedZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FusedZoom.swift; sourceTree = "<group>"; };
 		520EDBCA251CFC221A75EE1E /* LiveFilmEdge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveFilmEdge.swift; sourceTree = "<group>"; };
 		51653E38654B7AEE84995CDF /* VideoSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoSettings.swift; sourceTree = "<group>"; };
 		C759B18B7DC2E7FB973FE86E /* ViewfinderCalibration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewfinderCalibration.swift; sourceTree = "<group>"; };
@@ -51,6 +52,7 @@
 				79CABA3BA4F03790402F16E4 /* CameraView.swift */,
 				34A8AA6465A782FFA1EAD241 /* FilmVideoRecorder.swift */,
 				B416C9C160B7ED1FE5400EA3 /* FilmViewfinder.swift */,
+				0207803A6D041FF2E1CDB2A1 /* FusedZoom.swift */,
 				520EDBCA251CFC221A75EE1E /* LiveFilmEdge.swift */,
 				51653E38654B7AEE84995CDF /* VideoSettings.swift */,
 				C759B18B7DC2E7FB973FE86E /* ViewfinderCalibration.swift */,
@@ -807,6 +809,7 @@
 		AB44C8CFF36B5CF8AEE7F90F /* CameraView.swift */ = {isa = PBXBuildFile; fileRef = 79CABA3BA4F03790402F16E4 /* CameraView.swift */; };
 		E8F55FDCE32983345EADFEE8 /* FilmVideoRecorder.swift */ = {isa = PBXBuildFile; fileRef = 34A8AA6465A782FFA1EAD241 /* FilmVideoRecorder.swift */; };
 		B919C1A93DA578384525C954 /* FilmViewfinder.swift */ = {isa = PBXBuildFile; fileRef = B416C9C160B7ED1FE5400EA3 /* FilmViewfinder.swift */; };
+		D22298FAD94ACD67D77FDF1D /* FusedZoom.swift */ = {isa = PBXBuildFile; fileRef = 0207803A6D041FF2E1CDB2A1 /* FusedZoom.swift */; };
 		068572380C2CD3FCC6113342 /* LiveFilmEdge.swift */ = {isa = PBXBuildFile; fileRef = 520EDBCA251CFC221A75EE1E /* LiveFilmEdge.swift */; };
 		EB695577A8E31F8AB053AF83 /* VideoSettings.swift */ = {isa = PBXBuildFile; fileRef = 51653E38654B7AEE84995CDF /* VideoSettings.swift */; };
 		A91DE67A4A8FB98834328B3E /* ViewfinderCalibration.swift */ = {isa = PBXBuildFile; fileRef = C759B18B7DC2E7FB973FE86E /* ViewfinderCalibration.swift */; };
@@ -1095,6 +1098,7 @@
 				AB44C8CFF36B5CF8AEE7F90F /* CameraView.swift */,
 				E8F55FDCE32983345EADFEE8 /* FilmVideoRecorder.swift */,
 				B919C1A93DA578384525C954 /* FilmViewfinder.swift */,
+				D22298FAD94ACD67D77FDF1D /* FusedZoom.swift */,
 				068572380C2CD3FCC6113342 /* LiveFilmEdge.swift */,
 				EB695577A8E31F8AB053AF83 /* VideoSettings.swift */,
 				A91DE67A4A8FB98834328B3E /* ViewfinderCalibration.swift */,

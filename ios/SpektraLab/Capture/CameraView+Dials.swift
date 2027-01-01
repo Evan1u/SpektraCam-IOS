@@ -240,7 +240,9 @@ extension CameraView {
             next += [p + 1, p - 1].filter(papers.indices.contains).map { (roll, papers[$0]) }
         }
         for step in 1...6 { next += [here + step, here - step].filter(rolls.indices.contains).map { (rolls[$0], nil) } }
-        // The loaded film's own look first, and no shot kept waiting for the engine.
+        // The loaded film's own look first (its task starts beside this one), and no shot kept waiting for the engine.
+        try? await Task.sleep(for: .milliseconds(300))
+        if Task.isCancelled { return }
         while baking || pending > 0 {
             try? await Task.sleep(for: .milliseconds(200))
             if Task.isCancelled { return }
