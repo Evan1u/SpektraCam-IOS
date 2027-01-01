@@ -133,6 +133,8 @@ extension CameraView {
             .foregroundStyle(filmEdge ? Color.black : .white)
             .padding(.horizontal, 13 * s).frame(height: 36 * s)
             .background(filmEdge ? Color.white.opacity(0.92) : Color.black.opacity(0.45), in: Capsule())
+            // Clear of the strip's holes, white as it is.
+            .background { Capsule().fill(.black).padding(-5 * s).opacity(filmEdge ? 1 : 0) }
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
