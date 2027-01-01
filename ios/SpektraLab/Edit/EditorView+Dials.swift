@@ -109,7 +109,7 @@ extension EditorView {
         let s = size.width / 440
         ZStack(alignment: .topLeading) {
             EditorLine(model: model, film: openDial == .film, tools: openDial == .tools, scale: s)
-                .dialSpot(openDial == .film ? 326 : openDial == .tools ? 104 : 220, openDial == nil ? 112 : 130, in: size)
+                .dialSpot(openDial == .film ? 299 : openDial == .tools ? 104 : 220, openDial == nil ? 112 : openDial == .film ? 120 : 130, in: size)
             if let id = openTool, let tool = EditTool.all.first(where: { $0.id == id }) {
                 AnyView(toolCard(tool)).frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.move(edge: .bottom))
@@ -287,8 +287,8 @@ private struct EditorLine: View {
         Group {
             if film {
                 Text(FilmWords.line(model.editor.noFilm ? "" : model.filmStock, model.catalog.stock(model.filmStock)))
-                    .lineLimit(2).multilineTextAlignment(.center)
-                    .frame(width: 210 * scale)
+                    .lineLimit(3).minimumScaleFactor(0.8).multilineTextAlignment(.center)
+                    .frame(width: 130 * scale, height: 50 * scale)      // what the closed dial on the right leaves
             } else {
                 HStack(spacing: 12 * scale) {
                     ForEach(shown, id: \.self) { edit in

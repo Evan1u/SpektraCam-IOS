@@ -80,9 +80,9 @@ extension CameraView {
             if openDial == .film {
                 Text(FilmWords.line(roll, model.catalog.stock(roll)))
                     .font(.system(size: 13 * s))
-                    .lineLimit(2).multilineTextAlignment(.center)
-                    .frame(width: 210 * s)
-                    .dialSpot(326, 128, in: size)
+                    .lineLimit(3).minimumScaleFactor(0.8).multilineTextAlignment(.center)
+                    .frame(width: 130 * s, height: 50 * s)      // what the closed dial on the right leaves
+                    .dialSpot(299, 120, in: size)
             } else {
                 HStack(spacing: 12 * s) {
                     Text(shutterText(status.shutter).replacingOccurrences(of: " s", with: status.shutter >= 0.5 ? " s" : "")).fontWeight(.medium)

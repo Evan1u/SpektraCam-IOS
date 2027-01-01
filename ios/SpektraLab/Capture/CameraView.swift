@@ -343,8 +343,14 @@ struct CameraView: View {
             let recorder = Self.recorder
             camera.onVideoSample = { recorder.append(video: $0) }
             camera.onAudioSample = { recorder.append(audio: $0) }
+#if DEBUG
+            if DebugHooks.dial == "film" { openDial = .film } else if DebugHooks.dial == "camera" { openDial = .camera }
+#endif
             problem = await camera.start()
             guard !Task.isCancelled else { return }      // left again meanwhile: the level would run on off screen
+#if DEBUG
+            if problem != nil, let sample = DebugHooks.sampleCamera { status = sample; return }
+#endif
             ready = problem == nil
             camera.recentre()
             aeLocked = false

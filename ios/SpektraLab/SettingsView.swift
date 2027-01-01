@@ -74,6 +74,9 @@ struct SettingsView: View {
         }
         // Side by side on a wide window (iPad, the Duo open): the first page is open already.
         .onAppear { if sizeClass == .regular, page == nil { page = .camera } }
+#if DEBUG
+        .onAppear { if DebugHooks.page == "settings" { page = .general } }
+#endif
         .task { refreshStorage() }
         .tint(Color.labRed)
         .labScheme()

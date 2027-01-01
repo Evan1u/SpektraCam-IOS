@@ -123,10 +123,26 @@ struct DialPen {
         at(radius, angle) { $0.fill(Path(ellipseIn: CGRect(x: -size, y: -size, width: 2 * size, height: 2 * size)), with: .color(colour)) }
     }
 
-    /// Words along a ring, their feet on `radius` and their heads to the corner: for the two top corners.
-    func arc(_ text: String, _ radius: CGFloat, _ angle: Double, font: UIFont, _ colour: Color) {
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
-        let total = CTLineGetTypographicBounds(line, nil, nil, nil)
+    /// Words along a ring, their feet on `radius` and their heads to the corner: for the two top corners. `fit`: the
+    /// degrees they may take; longer ones are set smaller, down to 0.8, then cut short.
+    func arc(_ text: String, _ radius: CGFloat, _ angle: Double, font: UIFont, _ colour: Color, fit: Double = .infinity) {
+        func set(_ s: String, _ f: UIFont) -> (line: CTLine, width: Double) {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.font: f]))
+            return (line, CTLineGetTypographicBounds(line, nil, nil, nil))
+        }
+        var text = text, font = font
+        var (line, total) = set(text, font)
+        let room = fit * .pi / 180 * radius
+        if total > room {
+            font = font.withSize(font.pointSize * max(0.8, room / total))
+            (line, total) = set(text, font)
+            var kept = text
+            while total > room + 0.5, kept.count > 1 {
+                kept.removeLast()
+                text = kept.trimmingCharacters(in: .whitespaces) + "…"
+                (line, total) = set(text, font)
+            }
+        }
         let middle = radius - (font.ascender + font.descender) / 2       // of a letter's box: its feet are on the line
         var at = 0
         for letter in text {

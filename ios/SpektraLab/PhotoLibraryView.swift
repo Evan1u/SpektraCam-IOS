@@ -81,6 +81,9 @@ struct PhotoLibraryView: View {
             .onChange(of: model.library.map(\.id)) { old, now in fresh.formUnion(Set(now).subtracting(old)) }
             .onAppear {
                 model.pruneDeletedAssets()
+#if DEBUG
+                if DebugHooks.page == "settings" { showingSettings = true }
+#endif
                 if filter.hasPrefix("stars:") { filter = "all" }      // no star ratings any more (Evan, 2027-01-01)
             }
             .onChange(of: scenePhase) { _, now in

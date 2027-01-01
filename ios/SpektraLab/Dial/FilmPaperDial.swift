@@ -44,12 +44,12 @@ struct FilmPaperDial: View {
     private func shut(_ pen: inout DialPen) {
         if films.indices.contains(film) {
             let f = films[film]
-            pen.arc(f.name, 121, 37, font: DialType.serif(f.name.count > 13 ? 14 : 16, medium: true), .labCream)
+            pen.arc(f.name, 121, 37, font: DialType.serif(f.name.count > 13 ? 14 : 16, medium: true), .labCream, fit: f.tint == nil ? 74 : 52)
             if let tint = f.tint { pen.filmRoll(115, 70, turn: -20, size: 0.8, tint: tint) }
         }
         if papers.indices.contains(paper) {
             let p = papers[paper]
-            pen.arc(p.name, 78, 45, font: DialType.serif(p.name.count > 14 ? 11 : 12.5), .labCream)
+            pen.arc(p.name, 78, 45, font: DialType.serif(p.name.count > 14 ? 11 : 12.5), .labCream, fit: 78)
             if let tint = p.tint { pen.print(48, 45, turn: -45, size: 0.86, tint: tint) }
         }
     }
@@ -70,7 +70,7 @@ struct FilmPaperDial: View {
                 pen.filmRoll(186, angle, turn: angle - 90, size: 0.85 + 0.25 * big, tint: tint, opacity: (0.6 + 0.4 * big) * seen)
             }
             let size = f.name.count > 13 ? 12.5 + 2.5 * big : 14 + 4 * big
-            pen.arc(f.name, 221, angle, font: DialType.serif(size, medium: on), (on ? Color.labCream : .labDim).opacity(seen))
+            pen.arc(f.name, 221, angle, font: DialType.serif(size, medium: on), (on ? Color.labCream : .labDim).opacity(seen), fit: 19 + 11 * big)
         }
     }
 
@@ -84,7 +84,7 @@ struct FilmPaperDial: View {
                 pen.print(112, angle, turn: angle - 90, size: 0.8 + 0.2 * big, tint: tint, opacity: (0.6 + 0.4 * big) * seen)
             }
             let size = p.name.count > 14 ? 11 + 2.5 * big : 12 + 3.5 * big
-            pen.arc(p.name, 152, angle, font: DialType.serif(size, medium: on), (on ? Color.labCream : .labDim).opacity(seen))
+            pen.arc(p.name, 152, angle, font: DialType.serif(size, medium: on), (on ? Color.labCream : .labDim).opacity(seen), fit: 34 + 16 * big)
         }
     }
 }
