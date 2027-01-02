@@ -7,7 +7,7 @@
 Take a photo and it is developed like real film: pick the film, pick the paper it is printed on, and see the color live before you press the shutter. Everything happens on your phone. Nothing is uploaded.
 
 - **Dials in the corners.** Film and paper in one, camera settings in another, focal length under your thumb. They shrink when you don't need them.
-- **29 films and 7 papers,** each described in plain words, so you don't have to know what Portra 400 means.
+- **41 films in the camera, all 121 when you edit,** described in plain words, so you don't have to know what Portra 400 means.
 - **Edit afterwards.** Tap a photo and change its film, light, warmth, contrast, color or grain. The original is never changed.
 - **Light by default,** with a dark theme in Settings. English and Chinese.
 

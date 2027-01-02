@@ -332,7 +332,7 @@ struct SettingsView: View {
         } header: {
             Text(String(localized: "实验性功能"))
         } footer: {
-            Text(String(localized: "打开后多出两样还没做完的东西：相机里的「照片 · 视频」切换（录像带胶卷的颜色，没有颗粒，第一次会要麦克风权限），和新引擎新加的 92 款胶片。可能不稳定，用着不顺随时关掉。"))
+            Text(String(localized: "打开后相机里多出还没做完的「照片 · 视频」切换：录像带胶卷的颜色，没有颗粒，第一次会要麦克风权限。可能不稳定，用着不顺随时关掉。"))
         }
         Section(String(localized: "关于")) {
             LabeledContent("Spektra Cam",
@@ -485,8 +485,8 @@ struct NewPhotoLookPage: View {
                     }
                 }
             }
-            // The pickers' own grouping (by kind, or by maker as Settings chooses): `films` is already in that order.
-            ForEach(Array(Stock.grouped(model.films).enumerated()), id: \.offset) { _, group in
+            // The pickers' own grouping (by kind, or by maker as Settings chooses): `allFilms` is already in that order.
+            ForEach(Array(Stock.grouped(model.allFilms).enumerated()), id: \.offset) { _, group in
                 let (title, stocks) = group
                 Section(title) {
                     ForEach(stocks) { s in

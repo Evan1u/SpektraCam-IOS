@@ -191,7 +191,7 @@ extension CameraView {
     // MARK: film and paper
 
     private func filmDial(_ s: CGFloat) -> some View {
-        let rolls = model.dialRolls
+        let rolls = model.dialRolls(loaded: roll)
         let look = model.rollRecipe(roll, paper: rollPaper)
         let papers: [DialStock]
         if let look {
@@ -232,7 +232,7 @@ extension CameraView {
     /// With the film dial open, the looks nearest the loaded one are made ready, outward from it.
     func preloadLooks() async {
         guard filmLook, openDial == .film else { return }
-        let rolls = model.dialRolls.map(\.id)
+        let rolls = model.dialRolls(loaded: roll).map(\.id)
         let here = rolls.firstIndex(of: roll) ?? 0
         var next: [(String, String?)] = []
         if let look = model.rollRecipe(roll, paper: rollPaper), !roll.hasPrefix("recipe:"), !model.catalog.isSlide(look.filmStock) {

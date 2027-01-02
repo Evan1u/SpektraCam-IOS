@@ -58,14 +58,23 @@ struct StockBrowser: View {
     @Environment(\.dismiss) private var dismiss
     @State private var renaming: SavedRecipe?
     @State private var newName = ""
+    @State private var search = ""
     @AppStorage(Stock.orderKey) private var stockOrder = "kind"
 
     private var sections: [(String, [Stock])] {
         // By kind (default) or by maker — the 排列 button; `stockOrder` makes this view redraw when it changes.
         _ = stockOrder
         if papers { return Stock.grouped(model.papers) }
-        let favourites = model.films.filter { model.favoriteFilms.contains($0.id) }
-        return ([(String(localized: "收藏"), favourites)] + Stock.grouped(model.films)).filter { !$0.1.isEmpty }
+        // The camera's shelf, or every film for a photo already taken.
+        let films = (pickFilm != nil ? model.films : model.allFilms)
+            .filter { !searching || $0.matches(search, words: FilmWords.line($0.id, $0)) }
+        let favourites = films.filter { model.favoriteFilms.contains($0.id) }
+        return ([(String(localized: "收藏"), favourites)] + Stock.grouped(films)).filter { !$0.1.isEmpty }
+    }
+
+    private var searching: Bool { !search.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var recipes: [SavedRecipe] {
+        papers ? [] : searching ? model.savedRecipes.filter { $0.name.localizedStandardContains(search.trimmingCharacters(in: .whitespaces)) } : model.savedRecipes
     }
 
     /// A saved look: in the camera it becomes the roll, in the editor it goes on the photo.
@@ -111,7 +120,7 @@ struct StockBrowser: View {
                 // Not lazy: a LazyVGrid with pinned headers jumped while scrolling back up.
                 TileFlow(spacing: 8) {
                     // The camera's roll can also be no film at all; so can the photo in the editor.
-                    if !papers {
+                    if !papers && !searching {
                         let plain = pickFilm != nil ? current?.isEmpty == true : model.recipe.noFilm == true
                         NoFilmTile(title: pickFilm != nil ? String(localized: "无胶卷") : String(localized: "无胶片"),
                                    detail: pickFilm != nil ? String(localized: "原始文件直接存进“照片”") : String(localized: "原图，不经过胶片"), on: plain) {
@@ -120,14 +129,14 @@ struct StockBrowser: View {
                         }
                         .padding(.top, 8)
                     }
-                    if !papers && !model.savedRecipes.isEmpty {
-                        Text(String(localized: "我的配方 · \(model.savedRecipes.count)"))
+                    if !recipes.isEmpty {
+                        Text(String(localized: "我的配方 · \(recipes.count)"))
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(Color.labDim)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 6)
                             .layoutValue(key: FullRow.self, value: true)
-                        ForEach(model.savedRecipes) { saved in recipeTile(saved) }
+                        ForEach(recipes) { saved in recipeTile(saved) }
                     }
                     ForEach(sections, id: \.0) { title, stocks in
                             Text("\(title) · \(stocks.count)")
@@ -166,6 +175,9 @@ struct StockBrowser: View {
                 }
                 .padding(.horizontal, 14)
             }
+            .scrollDismissesKeyboard(.immediately)
+            .overlay { if searching, sections.isEmpty, recipes.isEmpty { ContentUnavailableView.search(text: search) } }
+            .modifier(FilmSearch(on: !papers, text: $search))
             .background(Color.labInk.ignoresSafeArea())
             .navigationTitle(pickFilm != nil ? String(localized: "装哪一卷") : papers ? String(localized: "相纸") : String(localized: "胶片"))
             .alert(String(localized: "重命名配方"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
@@ -195,11 +207,23 @@ struct StockBrowser: View {
     }
 }
 
+/// A search field under the title; the few papers need none.
+private struct FilmSearch: ViewModifier {
+    let on: Bool
+    @Binding var text: String
+    func body(content: Content) -> some View {
+        if on {
+            content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(String(localized: "搜索胶片")))
+                .autocorrectionDisabled()
+        } else { content }
+    }
+}
+
 /// A view that takes a row of its own in `TileFlow` (a section header).
 struct FullRow: LayoutValueKey { static let defaultValue = false }
 
 /// Tiles left to right, wrapping; a `FullRow` view takes the whole row.
-/// shortcut: lays out every tile at once, fine for the ~100 stocks there are.
+/// shortcut: lays out every tile at once, fine for the 121 films there are.
 struct TileFlow: Layout {
     var spacing: CGFloat = 8
 

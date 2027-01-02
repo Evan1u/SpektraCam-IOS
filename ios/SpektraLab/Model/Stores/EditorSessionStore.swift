@@ -164,6 +164,9 @@ final class EditorSessionStore {
     /// The photo developed through each film on its own paper, small, as they arrive; keyed by film id.
     var filmGrid: [String: UIImage] = [:]
 
+    /// The cards on the screen: developed before the others.
+    @ObservationIgnored var filmGridSeen: Set<String> = []
+
     var filmGridRunning = false
 
     var filmGridTask: Task<Void, Never>?

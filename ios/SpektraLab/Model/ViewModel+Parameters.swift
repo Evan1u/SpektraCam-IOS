@@ -254,8 +254,8 @@ extension ViewModel {
         var keyed = currentRecipe; keyed.filmStock = ""; keyed.printStock = ""
         let key = "\(editingPhotoID?.uuidString ?? "")|\(exportLookKey(recipe: keyed, crop: crop.isIdentity ? nil : crop))"
         if key != filmGridKey { filmGrid = [:]; filmGridKey = key }
-        // The film on the photo first, then the shelf in order; cards already made are kept.
-        let shelf = films.map(\.id)
+        // The film on the photo first, then the cards on the screen, then the shelf in order; cards already made are kept.
+        let shelf = allFilms.map(\.id)
         let ids = (shelf.filter { $0 == filmStock } + shelf.filter { $0 != filmStock }).filter { filmGrid[$0] == nil }
         guard !ids.isEmpty else { return }
         filmGridRunning = true
@@ -265,8 +265,10 @@ extension ViewModel {
         let small = frame.downsampled(longEdge: 640)
         filmGridTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            for id in ids {
-                if Task.isCancelled { break }
+            var left = ids
+            while !left.isEmpty, !Task.isCancelled {
+                let first = left[0] == self.filmStock ? 0 : left.firstIndex(where: self.editor.filmGridSeen.contains) ?? 0
+                let id = left.remove(at: first)
                 var r = self.currentRecipe
                 r.noFilm = nil
                 r.filmStock = id
@@ -296,7 +298,9 @@ extension ViewModel {
                         try engine.solve(target: "both")
                         return try engine.renderBitmap(tier: "live", reprint: false).cgImage
                     }
-                    self.filmGrid[id] = UIImage(cgImage: image)
+                    let card = UIImage(cgImage: image)
+                    // Kept packed: unpacked, 121 of them are about 150 MB.
+                    self.filmGrid[id] = card.jpegData(compressionQuality: 0.9).flatMap(UIImage.init(data:)) ?? card
                     #if DEBUG
                     var px = [UInt8](repeating: 0, count: 4)
                     if let c = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,

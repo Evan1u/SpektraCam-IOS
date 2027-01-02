@@ -9,14 +9,19 @@ struct FilmGridSheet: View {
     @Environment(\.labWindowWidth) private var windowWidth
 
     var body: some View {
-        let groups = Stock.grouped(model.films)
+        let groups = Stock.grouped(model.allFilms)
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
                     ForEach(groups, id: \.0) { group in
                         Section {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: LabLayout.isWide(windowWidth) ? 150 : 104), spacing: 8)], spacing: 10) {
-                                ForEach(group.1) { card($0) }
+                                ForEach(group.1) { stock in
+                                    // What is on the screen is developed first (`startFilmGrid`).
+                                    card(stock)
+                                        .onAppear { model.editor.filmGridSeen.insert(stock.id) }
+                                        .onDisappear { model.editor.filmGridSeen.remove(stock.id) }
+                                }
                             }
                             .padding(.horizontal, 12)
                         } header: {
@@ -35,7 +40,7 @@ struct FilmGridSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if model.filmGridRunning {
-                        Text(String(localized: "冲洗中 \(model.filmGrid.count)/\(model.films.count)"))
+                        Text(String(localized: "冲洗中 \(model.filmGrid.count)/\(model.allFilms.count)"))
                             .font(.caption.monospacedDigit()).foregroundStyle(Color.labDim)
                     }
                 }

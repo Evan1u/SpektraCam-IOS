@@ -207,6 +207,16 @@ func wireTests() {
     for (film, paper) in papers {
         expect(StockCatalog.recommendedPapers(for: film).first == paper, "\(film) prints on \(paper) first, as on the Mac")
     }
+
+    // The camera's shelf leaves 80 films out, unless one is a favourite; the search takes a name as people type it.
+    let tmax = Stock(id: "kodak_tmax_400", name: "Kodak T-Max 400", support: .film, type: .negative, monochrome: true)
+    let eterna = Stock(id: "fujifilm_eterna_500", name: "Fujifilm Eterna 500", support: .film, type: .negative, targetPrint: "kodak_2383")
+    expect(StockCatalog.heldBack.count == 80, "80 films held back (got \(StockCatalog.heldBack.count))")
+    expect(StockCatalog.forCamera([tmax, eterna], favourites: []) == [tmax], "a held-back film is not in the camera")
+    expect(StockCatalog.forCamera([tmax, eterna], favourites: [eterna.id]) == [tmax, eterna], "a favourite is")
+    expect(eterna.isCine && !tmax.isCine, "a negative made for print film is a cinema film")
+    expect(tmax.matches("tmax 400") && tmax.matches("T-max") && tmax.matches(" kodak ") && !tmax.matches("tmax 100"), "search by name")
+    expect(eterna.matches("fuji night", words: "Good for city nights") && !eterna.matches("-"), "search by what a film is good for")
 }
 
 // MARK: - curves

@@ -132,10 +132,12 @@ extension ViewModel {
     func dialStock(_ id: String) -> DialStock { DialStock(id: id, name: dialName(id), tint: dialTint(id)) }
 
     /// Every roll, as the camera's shelf had them: none, the saved combinations, the films (favourites first).
-    var dialRolls: [DialStock] {
-        [DialStock(id: "", name: String(localized: "无胶卷"))]
+    /// `roll`: the one in the camera, on the dial even when it is a film the list leaves out.
+    func dialRolls(loaded roll: String) -> [DialStock] {
+        let rolls = [DialStock(id: "", name: String(localized: "无胶卷"))]
             + savedRecipes.map { DialStock(id: $0.roll, name: $0.name, tint: dialTint($0.recipe.filmStock)) }
             + filmsFavouritesFirst.map { dialStock($0.id) }
+        return catalog.stock(roll) == nil || rolls.contains { $0.id == roll } ? rolls : rolls + [dialStock(roll)]
     }
 
     /// The papers a film can be printed on, the ones it is known for first.
@@ -180,6 +182,18 @@ enum FilmWords {
         case "kodak_tmax_100": String(localized: "黑白，细腻清晰")
         case "fujifilm_neopan_acros_100_ii": String(localized: "黑白，非常细腻，适合风景")
         case "ilford_hp5_plus_400": String(localized: "黑白，柔和，适合日常随拍")
+        case "fujifilm_velvia_50": String(localized: "颜色浓而沉稳，适合风景")
+        case "fujifilm_astia_100f": String(localized: "柔和自然，适合拍人")
+        case "kodak_kodachrome_25": String(localized: "复古，颜色克制，细腻，适合晴天")
+        case "kodak_kodachrome_200": String(localized: "颜色很淡，像老照片")
+        case "fujifilm_pro_160s": String(localized: "柔和，高光偏暖，适合拍人")
+        case "fujifilm_pro_160c": String(localized: "浓郁偏暖，适合白天")
+        case "fujifilm_pro_800z": String(localized: "反差强，偏暖，适合傍晚和室内")
+        case "fujifilm_superia_reala": String(localized: "浓郁偏暖，细腻，适合日常随拍")
+        case "kodak_vision2_500t": String(localized: "电影感，红色偏淡，适合夜景灯光")
+        case "kodak_tmax_400": String(localized: "黑白，灰调柔和")
+        case "fujifilm_neopan_400": String(localized: "黑白，颗粒粗，灰调丰富")
+        case "ilford_delta_3200": String(localized: "黑白，颗粒很粗，反差强，适合夜晚")
         default: general(id, stock)
         }
     }

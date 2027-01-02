@@ -25,9 +25,11 @@ extension ViewModel {
 
     /// The stocks, in the order the scrolling strip shows them.
     /// Films and papers by maker, then by name (upstream 2.4.1's `brandOrder`): every picker reads these.
-    var films: [Stock] { Stock.ordered(StockCatalog.shown(catalog.films + catalog.slides)) }
+    /// `films`: the camera's, and the editor's dial. `allFilms`: every film there is, for a photo already taken.
+    var films: [Stock] { Stock.ordered(StockCatalog.forCamera(catalog.films + catalog.slides, favourites: favoriteFilms)) }
+    var allFilms: [Stock] { Stock.ordered(catalog.films + catalog.slides) }
 
-    var papers: [Stock] { Stock.ordered(StockCatalog.shown(catalog.papers)) }
+    var papers: [Stock] { Stock.ordered(catalog.papers) }
 
     /// The editor's name for the look: "无胶片" or the film.
     var currentLookName: String { recipe.noFilm == true ? String(localized: "无胶片") : currentFilmName }
