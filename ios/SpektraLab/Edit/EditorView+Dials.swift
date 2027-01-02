@@ -329,7 +329,7 @@ private struct EditorFilmDial: View {
     var body: some View {
         let noFilm = model.editor.noFilm, film = model.filmStock, paper = model.printStock
         var films = [DialStock(id: "", name: String(localized: "无胶片"))] + model.filmsFavouritesFirst.map { model.dialStock($0.id) }
-        // A film the lists leave out stays this photo's.
+        // The dial has the camera's films, 全部 every one; a film picked there stands last on it.
         let _ = films.contains { $0.id == film } ? () : films.append(model.dialStock(film))
         let papers = noFilm ? [DialStock(id: "", name: String(localized: "不印相"))]
             : model.catalog.isSlide(film) ? [DialStock(id: "", name: String(localized: "幻灯片，不印相"))] : model.dialPapers(for: film)

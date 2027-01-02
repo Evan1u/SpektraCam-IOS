@@ -139,7 +139,7 @@ struct StockPanel: View {
     }
 
     private var stockPanel: some View {
-        let stocks = papers ? model.papers : model.filmsFavouritesFirst
+        let stocks = papers ? model.papers : model.favouritesFirst(model.allFilms)
         let selected = papers ? (model.isPrinted(model.recipe) ? model.printStock : "") : model.recipe.noFilm == true ? "" : model.filmStock
         return VStack(spacing: 6) {
             HStack {

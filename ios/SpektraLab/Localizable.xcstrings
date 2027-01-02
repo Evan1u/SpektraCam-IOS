@@ -8365,22 +8365,6 @@
         }
       }
     },
-    "打开后多出两样还没做完的东西：相机里的「照片 · 视频」切换（录像带胶卷的颜色，没有颗粒，第一次会要麦克风权限），和新引擎新加的 92 款胶片。可能不稳定，用着不顺随时关掉。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turns on two unfinished things: the camera's Photo · Video switch (video takes the roll's colours, no grain; asks for the microphone the first time) and the 92 films the new engine added. They may be unstable — turn them off any time."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开后多出两样还没做完的东西：相机里的「照片 · 视频」切换（录像带胶卷的颜色，没有颗粒，第一次会要麦克风权限），和新引擎新加的 92 款胶片。可能不稳定，用着不顺随时关掉。"
-          }
-        }
-      }
-    },
     "打开时：": {
       "localizations": {
         "en": {
@@ -19258,6 +19242,214 @@
           "stringUnit": {
             "state": "translated",
             "value": "照片墙"
+          }
+        }
+      }
+    },
+    "搜索胶片": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search films"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索胶片"
+          }
+        }
+      }
+    },
+    "颜色浓而沉稳，适合风景": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rich but calm color. Good for landscapes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "颜色浓而沉稳，适合风景"
+          }
+        }
+      }
+    },
+    "复古，颜色克制，细腻，适合晴天": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vintage, restrained and fine. Good in sun"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复古，颜色克制，细腻，适合晴天"
+          }
+        }
+      }
+    },
+    "颜色很淡，像老照片": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pale color, like an old photo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "颜色很淡，像老照片"
+          }
+        }
+      }
+    },
+    "柔和，高光偏暖，适合拍人": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soft, with warm highlights. Good for people"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "柔和，高光偏暖，适合拍人"
+          }
+        }
+      }
+    },
+    "浓郁偏暖，适合白天": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rich and warm. Good in daylight"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浓郁偏暖，适合白天"
+          }
+        }
+      }
+    },
+    "反差强，偏暖，适合傍晚和室内": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strong contrast, warm. Good for evenings and indoors"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "反差强，偏暖，适合傍晚和室内"
+          }
+        }
+      }
+    },
+    "浓郁偏暖，细腻，适合日常随拍": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rich, warm and fine. Good for every day"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浓郁偏暖，细腻，适合日常随拍"
+          }
+        }
+      }
+    },
+    "电影感，红色偏淡，适合夜景灯光": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Movie look, muted reds. Good for city nights"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电影感，红色偏淡，适合夜景灯光"
+          }
+        }
+      }
+    },
+    "黑白，灰调柔和": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Black and white, soft greys"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "黑白，灰调柔和"
+          }
+        }
+      }
+    },
+    "黑白，颗粒粗，灰调丰富": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Black and white, grainy, with many greys"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "黑白，颗粒粗，灰调丰富"
+          }
+        }
+      }
+    },
+    "黑白，颗粒很粗，反差强，适合夜晚": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Black and white, very grainy, strong contrast. Good at night"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "黑白，颗粒很粗，反差强，适合夜晚"
+          }
+        }
+      }
+    },
+    "打开后相机里多出还没做完的「照片 · 视频」切换：录像带胶卷的颜色，没有颗粒，第一次会要麦克风权限。可能不稳定，用着不顺随时关掉。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adds an unfinished Photo · Video switch to the camera: video takes the roll's colors, without grain, and asks for the microphone the first time. It may be unstable; turn it off any time."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开后相机里多出还没做完的「照片 · 视频」切换：录像带胶卷的颜色，没有颗粒，第一次会要麦克风权限。可能不稳定，用着不顺随时关掉。"
           }
         }
       }

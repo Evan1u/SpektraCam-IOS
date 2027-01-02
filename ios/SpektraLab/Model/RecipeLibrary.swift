@@ -91,7 +91,8 @@ extension ViewModel {
     }
 
     /// Films in the order a picker offers them: favourites first, the rest as the catalogue has them.
-    var filmsFavouritesFirst: [Stock] {
+    var filmsFavouritesFirst: [Stock] { favouritesFirst(films) }
+    func favouritesFirst(_ films: [Stock]) -> [Stock] {
         films.filter { favoriteFilms.contains($0.id) } + films.filter { !favoriteFilms.contains($0.id) }
     }
 
