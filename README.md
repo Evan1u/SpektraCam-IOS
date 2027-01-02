@@ -11,7 +11,7 @@ Take a photo and it is developed like real film: pick the film, pick the paper i
 - **Edit afterwards.** Tap a photo and change its film, light, warmth, contrast, color or grain. The original is never changed.
 - **Light by default,** with a dark theme in Settings. English and Chinese.
 
-<p align="center"><img src="docs/screenshots/filming.png" width="260" alt="Filming page"> &nbsp; <img src="docs/screenshots/editing.png" width="260" alt="Editor"><br><sub>The filming page and the editor. The viewfinder is empty because this picture comes from the simulator, which has no camera.</sub></p>
+<p align="center"><img src="docs/screenshots/demo.png" width="100%" alt="Four pages of the app: shooting, picking film and paper, setting the camera, editing"><br><sub>Version 1.0.0. Real screens from the simulator, which has no camera, so the scene in them was added afterwards. The scene is from the original app's readme.</sub></p>
 
 ## Install it
 
